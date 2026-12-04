@@ -95,18 +95,6 @@
   cursor: default;
 }
 
-/* "Catch up on review" (CR-2026-08-13-session-commit-walk): Push's
-   sibling in the upstream group, wearing the same chrome. */
-.dgit-catchup {
-  font-size: var(--font-ui-smaller);
-  padding: 2px 10px;
-}
-
-.dgit-catchup:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
 .dgit-body {
   display: flex;
   flex: 1;

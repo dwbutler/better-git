@@ -62,16 +62,15 @@ export default class BetterGitPlugin extends Plugin implements GitHost {
     await workspace.revealLeaf(leaf);
   }
 
-  // ── Review seam (CR-2026-08-03-session-review-autocommit) ──
+  // ── Public runtime API ──
   //
-  // PUBLIC RUNTIME API for the chat plugin
-  // (ADR-2026-07-18-suite-plugin-interop): resolved by presence-check on
-  // this plugin instance, never by import. Keep names and shapes stable,
-  // or version them deliberately. Paths cross the seam VAULT-relative in
+  // For other plugins and scripts (e.g. `obsidian eval`): resolved by
+  // presence-check on this plugin instance, never by import. Keep names
+  // and shapes stable, or version them deliberately. Paths cross the seam VAULT-relative in
   // both directions; the repo mapping stays this plugin's business.
 
   /**
-   * Commit-message prefill handed off by the chat plugin's Review flow.
+   * Commit-message prefill handed off by an external caller.
    * Stored until the commit bar next renders (it only exists with ≥1
    * staged file); applied immediately when a bar is already on screen.
    */
@@ -96,7 +95,7 @@ export default class BetterGitPlugin extends Plugin implements GitHost {
    * `+N −M` (and the still-dirty subset) for a set of vault-relative
    * paths: `git diff HEAD --numstat` over the tracked ones, a
    * `--no-index` numstat against the null device per untracked one.
-   * Null when there is no repo to ask (chat hides the button). Paths
+   * Null when there is no repo to ask. Paths
    * outside the repo are dropped; `dirty` comes back vault-relative.
    */
   async reviewNumstat(
@@ -192,10 +191,8 @@ export default class BetterGitPlugin extends Plugin implements GitHost {
     // only its successes, so the old `mapped.length === 0 => {ok: true}`
     // reported a staging that staged nothing, and the partial case
     // reported a complete one after staging a subset. Both leave the
-    // caller's footprint incomplete while it believes otherwise — and
-    // both callers (chat's Review flow and the `review` tool) already
-    // abort correctly on `{ok: false}`, so the honest answer is the
-    // useful one.
+    // caller's footprint incomplete while it believes otherwise, so the
+    // honest answer is the useful one.
     const unmapped = unmappedPaths(paths, mapped);
     if (unmapped.length > 0) {
       return {

@@ -100,11 +100,6 @@ import {
   rowOpenable,
   stagedDeletionCollides
 } from "./menu";
-import {
-  catchupButtonState,
-  chatCatchupSeam,
-  startFailureReason
-} from "./chat-seam";
 import { applyPrefill } from "./review";
 import {
   GitErrorKind,
@@ -317,9 +312,8 @@ export class GitView extends ItemView {
   /**
    * The last prefill THIS view applied into `commitDraft`, so
    * `applyPrefill` can tell an UNEDITED earlier handoff (replaceable —
-   * a catch-up walk's revised message must land,
-   * CR-2026-08-13-session-commit-walk round 4 finding 3) from text the
-   * user typed or edited (never clobbered). Set only where a prefill
+   * a caller's revised message must land) from text the user typed or
+   * edited (never clobbered). Set only where a prefill
    * applies; cleared on a successful commit, when the committed prefill
    * is spent. A user EDIT needs no bookkeeping: editing makes the draft
    * differ from this value, and that comparison is the test.
@@ -340,16 +334,6 @@ export class GitView extends ItemView {
    */
   private busyAction: "commit" | "push" | null = null;
   private pushBtnEl: HTMLButtonElement | null = null;
-  /**
-   * A "Catch up on review" start is in flight
-   * (CR-2026-08-13-session-commit-walk). An instance field, not a
-   * render-local `disabled`, for the same reason as `busyAction` above:
-   * a live-refresh rebuild mid-start must keep the button disabled and
-   * its "Starting…" label. Separate from `busyAction` because the start
-   * is not a git write — stage/commit/push stay available while the
-   * chat session spins up.
-   */
-  private catchupStarting = false;
 
   /** Loaded commit pages, newest first. */
   private commits: Commit[] = [];
@@ -1110,84 +1094,6 @@ export class GitView extends ItemView {
     }
     btn.addEventListener("click", () => this.runPush());
     this.pushBtnEl = btn;
-
-    this.renderCatchupButton(group);
-  }
-
-  /**
-   * The "Catch up on review" button (CR-2026-08-13-session-commit-walk,
-   * D-button): starts a fresh chat session that walks the dirty tree's
-   * uncommitted work sessions into commits, one at a time, with the
-   * user committing each from this pane. Rendered beside Push; visible
-   * only when the tree is dirty (nothing to walk on a clean tree) AND
-   * the chat plugin's runtime seam resolves — mirroring how the chat
-   * Review button hides when the git seam is absent. Both facts are
-   * read fresh per render: the chat plugin can be toggled at any time.
-   */
-  private renderCatchupButton(group: HTMLElement): void {
-    const status = this.status;
-    if (!status) return;
-    const state = catchupButtonState({
-      dirtyCount:
-        status.staged.length +
-        status.unstaged.length +
-        status.untracked.length +
-        status.conflicted.length,
-      seamPresent: chatCatchupSeam(this.app) !== null,
-      starting: this.catchupStarting
-    });
-    if (!state.visible) return;
-    const btn = group.createEl("button", {
-      cls: "dgit-catchup",
-      text: state.label,
-      attr: {
-        "aria-label": "Catch up on review",
-        title:
-          "Start a chat session that walks the uncommitted work " +
-          "sessions into commits, one at a time"
-      }
-    });
-    btn.disabled = state.disabled;
-    btn.addEventListener("click", () => void this.runCatchup());
-  }
-
-  /**
-   * One "Catch up on review" click: resolve the chat seam FRESH (the
-   * plugin can have been disabled since the render) and hand off. The
-   * seam call crosses a plugin/version boundary, so its result is
-   * coerced (`startFailureReason`) and its rejection caught — a Notice,
-   * never a throw out of a click handler. The chat side reveals the
-   * new session itself; success needs no Notice here.
-   */
-  private async runCatchup(): Promise<void> {
-    if (this.catchupStarting) return;
-    const seam = chatCatchupSeam(this.app);
-    if (seam === null) {
-      new Notice(
-        "The chat plugin is no longer available — the catch-up walk " +
-          "needs it."
-      );
-      this.render();
-      return;
-    }
-    this.catchupStarting = true;
-    this.render();
-    try {
-      const result = await seam.startCatchupReview();
-      const reason = startFailureReason(result);
-      if (reason !== null) {
-        new Notice(`Couldn't start the catch-up session: ${reason}`);
-      }
-    } catch (error) {
-      new Notice(
-        `Couldn't start the catch-up session: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-    } finally {
-      this.catchupStarting = false;
-      this.render();
-    }
   }
 
   /**

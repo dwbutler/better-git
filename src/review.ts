@@ -156,11 +156,10 @@ export function unmappedPaths(
  * DISCARDED so a stale prefill can't pop into the box at some unrelated
  * later render.
  *
- * The replace half is what lets a walk REVISION land: the catch-up
- * walk's step 6 has the agent hand over a rewritten message while the
- * first one still fills the box, and the old empty-only rule
- * consumed-then-refused it — the revision was silently dropped while
- * the tool reported success.
+ * The replace half is what lets a REVISION land: a caller may hand over
+ * a rewritten message while the first one still fills the box, and an
+ * empty-only rule would consume-then-refuse it — the revision silently
+ * dropped while the caller believed it succeeded.
  */
 export function applyPrefill(
   pending: string | null,
