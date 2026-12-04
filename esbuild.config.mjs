@@ -5,26 +5,23 @@ import builtins from "builtin-modules";
 
 const production = process.argv[2] === "production";
 
-// The build stamp is the only part of the bundle that differs between two
-// builds of identical source. It is surfaced in the plugin's settings so a
-// user reporting a bug can say which build they are running.
+// A build stamp, exposed to the source as the compile-time constant
+// __BETTER_GIT_BUILD__. Nothing in src/ reads it today, so esbuild drops it
+// and two builds of identical source produce identical bundles.
 const buildStamp = new Date().toISOString().slice(0, 16).replace("T", " ");
 
-// styles.css is the shared base partial followed by this plugin's own rules,
-// concatenated at build time. Keeping the two files separate in source is
-// what lets the sibling plugins share tokens without sharing a stylesheet at
-// runtime; a published repo carries only its own pair.
+// styles.css is styles/base.css followed by styles/git.css, concatenated at
+// build time. It is committed (Obsidian loads it from the release), so edit
+// the files under styles/ and rebuild; never edit styles.css by hand.
 writeFileSync(
   "styles.css",
   `${readFileSync("styles/base.css", "utf8")}\n` +
     `${readFileSync("styles/git.css", "utf8")}`
 );
 
-// These options are generated from, and must stay identical to, the upstream
-// monorepo's bundler settings: the release process rebuilds this repo and
-// compares its main.js byte-for-byte (build stamp normalized) against the
-// monorepo's. A divergence here fails that comparison rather than shipping a
-// bundle the published source does not produce.
+// The released main.js is produced by exactly this configuration:
+// scripts/release.sh runs `npm run build` (production) from a clean tree at
+// the commit it tags.
 await esbuild.build({
   bundle: true,
   external: [
@@ -35,7 +32,7 @@ await esbuild.build({
     ...builtins,
     ...builtins.map((name) => `node:${name}`)
   ],
-  define: { __DLOS_BUILD__: JSON.stringify(buildStamp) },
+  define: { __BETTER_GIT_BUILD__: JSON.stringify(buildStamp) },
   format: "cjs",
   platform: "node",
   target: "es2018",
