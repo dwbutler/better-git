@@ -1,5 +1,5 @@
 /* ══════════════════════════════════════════════════════════════════
-   Shared base — Divergent Life OS suite.
+   Shared base.
 
    Prepended to BOTH plugins' stylesheets at build time (see
    esbuild.config.mjs / build.sh) so any token shared by the Planner and
