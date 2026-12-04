@@ -1,0 +1,9 @@
+{
+  "id": "divergent-git",
+  "name": "Divergent Git",
+  "version": "0.1.0",
+  "minAppVersion": "1.12.7",
+  "description": "A live Sourcetree-style git change pane for the vault's repository.",
+  "author": "Divergent Systems",
+  "isDesktopOnly": true
+}

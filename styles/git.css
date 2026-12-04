@@ -1,0 +1,750 @@
+/* Divergent Git pane (CR-2026-07-22-divergent-git-plugin). */
+
+.dgit .dgit-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.dgit-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+}
+
+.dgit-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-normal);
+}
+
+.dgit-branch-icon svg {
+  width: 14px;
+  height: 14px;
+}
+
+.dgit-live {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-success);
+}
+
+/* One top bar (git-history-inline-files CR): the commit-list toggle on
+   the left, repo state — counts, Push, live, branch — grouped
+   immediately after it (CR-2026-09-11-git-pane-affordances, DP3: the
+   state used to right-align with `margin-left: auto`; the owner wants
+   it beside the toggle). The toggle wears chat's history glyph (DP6)
+   and lights accent while the list is showing, as chat's session
+   button does.
+
+   No truncation, wrapping, or drop-out rule here, deliberately: the
+   header spans the WHOLE pane above all three rails, not the
+   180px-floored list rail, so it never reaches a width that needs one
+   (DP3 — the question that asked what gives when it is crowded was
+   withdrawn on that ground). A future layout that does put it under
+   pressure should measure and decide, not inherit machinery from here. */
+.dgit-list-toggle {
+  flex: none;
+}
+
+.dgit-list-open .dgit-list-toggle {
+  color: var(--interactive-accent);
+}
+
+.dgit-repo-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dgit-upstream {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dgit-upstream-note {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+}
+
+.dgit-count {
+  font-size: var(--font-ui-smaller);
+  font-variant-numeric: tabular-nums;
+}
+
+.dgit-count--ahead {
+  color: var(--text-normal);
+}
+
+.dgit-count--behind {
+  color: var(--text-faint);
+}
+
+.dgit-push {
+  font-size: var(--font-ui-smaller);
+  padding: 2px 10px;
+}
+
+.dgit-push:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* "Catch up on review" (CR-2026-08-13-session-commit-walk): Push's
+   sibling in the upstream group, wearing the same chrome. */
+.dgit-catchup {
+  font-size: var(--font-ui-smaller);
+  padding: 2px 10px;
+}
+
+.dgit-catchup:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.dgit-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Three rails (git-history-inline-files CR): [commit list] | [detail] |
+   [diff]. Rail widths are set inline by the view (draggable dividers,
+   persisted per vault). The max-width safety nets cap each fixed rail
+   under half the pane minus half a diff strip, so however wide the two
+   persisted widths, a usable diff and both dividers stay reachable and
+   a wide width can always be dragged back. */
+.dgit-sidebar {
+  flex: 0 0 auto;
+  max-width: calc(50% - 80px);
+  /* Collapsed by default (DP6): the class on the pane, not a re-render,
+     is what shows the rail — and its divider hides with it, so no
+     orphan splitter drags a hidden pane. */
+  display: none;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.dgit-list-open .dgit-sidebar {
+  display: flex;
+}
+
+.dgit-detail {
+  flex: 0 0 auto;
+  max-width: calc(50% - 80px);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dgit-detail:focus {
+  outline: none;
+}
+
+/* The row under the keyboard CURSOR — a file or, since the
+   git-hierarchical-file-tree CR's DP5, a folder — shows the same
+   accent bar the list rail's rows do, so the walk is visible. The
+   cursor is distinct from the file selection (is-selected, which keeps
+   its background and drives the diff): a cursor on a folder leaves the
+   selected file's background in place and moves only the bar.
+
+   The bar paints ALWAYS, not only while the rail holds focus
+   (CR-2026-09-11-git-pane-affordances, DP1): a file cursor could fall
+   back on its selected-row background when the rail lost focus, but a
+   folder cursor has no second indicator, so one click outside the pane
+   lost the position entirely (the tree CR's D2-F8). Two states, one
+   visual language: DIMMED while the rail is unfocused, full-strength
+   while it is focused — so "where the keyboard is" and "the keyboard
+   is live here" stay separable, and a user can tell whether typing
+   will reach the rail. The dimmed bar must stay clearly VISIBLE (the
+   failure being fixed is "I cannot find my cursor", not "the bar is
+   too bright"): 50% of the accent over transparent keeps the hue, and
+   `color-mix` is supported everywhere Obsidian runs (see chat.css's
+   table-border note). */
+.dgit-row.is-cursor,
+.dgit-folder.is-cursor {
+  box-shadow: inset 2px 0 0
+    color-mix(in srgb, var(--interactive-accent) 50%, transparent);
+}
+
+.dgit-detail:focus-visible .dgit-row.is-cursor,
+.dgit-detail:focus-visible .dgit-folder.is-cursor {
+  box-shadow: inset 2px 0 0 var(--interactive-accent);
+}
+
+/* The uncommitted detail's zone scroller. */
+.dgit-detail-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.dgit-divider {
+  flex: 0 0 5px;
+  cursor: col-resize;
+  border-left: 1px solid var(--background-modifier-border);
+  touch-action: none;
+}
+
+.dgit-divider:hover {
+  border-left: 2px solid var(--interactive-accent);
+}
+
+.dgit-divider--list {
+  display: none;
+}
+
+.dgit-list-open .dgit-divider--list {
+  display: block;
+}
+
+/* Folder rows of the hierarchical tree (git-hierarchical-file-tree CR):
+   the view sets --dgit-depth per row and the padding steps 14px per
+   level, on folder and file rows alike, so a folder's chevron and its
+   children's badges line up one level apart. Labels wrap rather than
+   ellipsize: a compressed run (`a/b/c`, DP3) is the row's whole point
+   and must stay readable. (An rtl left-ellipsis trick was rejected —
+   bidi reorders dotfolder names like .obsidian/plugins.) A flex row
+   since the git-history-inline-files CR, so the row can carry its
+   zone-scoped stage/unstage button (DP5); the button stays visible like
+   the per-file ones — hover-reveal is hostile to touch. The whole row
+   toggles the folder, so it reads as clickable. */
+.dgit-folder {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 12px 1px calc(12px + var(--dgit-depth, 0) * 14px);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  cursor: pointer;
+}
+
+.dgit-folder:hover {
+  background: var(--background-modifier-hover);
+}
+
+/* The disclosure chevron: a real button (Tab/Enter reach it) drawn as
+   a bare glyph, sized like the file badges so columns align. */
+.dgit-folder-toggle {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-faint);
+}
+
+.dgit-folder-toggle svg {
+  width: 14px;
+  height: 14px;
+}
+
+.dgit-folder-name {
+  flex: 1;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.dgit-section {
+  padding-bottom: 4px;
+}
+
+/* Staged is its own zone, set off by a neutral gray fill and a hard
+   divider below it (owner field feedback: green read as added/success
+   and clashed with the diff's own green; gray is neutral). The
+   secondary background is theme-driven, so it holds in light and dark. */
+.dgit-section--staged {
+  background: var(--background-secondary);
+  border-bottom: 2px solid var(--background-modifier-border);
+}
+
+.dgit-section-title {
+  padding: 8px 12px 4px;
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+/* Commit bar — lives inside the staged zone, above the staged files
+   (DP1 of the git-history-inline-files CR), and renders only when ≥1
+   file is staged; with an empty index the zone shows the hint instead
+   (CR-2026-07-22-git-commit-push layout addendum). */
+.dgit-commit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 10px 12px;
+}
+
+.dgit-commit-input {
+  width: 100%;
+  resize: none;
+  font-family: inherit;
+  font-size: var(--font-ui-small);
+  line-height: 1.4;
+}
+
+.dgit-commit-btn {
+  width: 100%;
+}
+
+.dgit-commit-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.dgit-stage-hint {
+  padding: 0 12px 10px;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+}
+
+/* `position: relative` is LOAD-BEARING, not decoration: it makes the
+   row the containing block of its hidden open-note button (`.dgit-open`
+   below, `position: absolute`). Without it the button's containing
+   block is the initial containing block — nothing between the row and
+   <html> in this pane is positioned — so every hidden button lays out
+   against the DOCUMENT: it stops scrolling with its row, inflates the
+   document's scroll extent (5003px measured for 200 rows in a 213px
+   viewport), and a Tab onto a deep row's button scrolls the whole
+   window off-screen while the rail's own scroller never moves, so the
+   button is never revealed (CR-2026-09-11-git-pane-affordances review
+   round 2 finding 1). tests/git/styles.test.ts pins this pairing. No
+   z-index, so no stacking context: the inset cursor bar, the selected
+   background and the DP4 tint are untouched. */
+.dgit-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px 3px calc(12px + var(--dgit-depth, 0) * 14px);
+  cursor: pointer;
+  font-size: var(--font-ui-small);
+}
+
+.dgit-row:hover {
+  background: var(--background-modifier-hover);
+}
+
+.dgit-row.is-selected {
+  background: var(--background-modifier-active-hover, var(--background-modifier-hover));
+  color: var(--text-accent);
+}
+
+/* DP4 hover/focus preview (git-hierarchical-file-tree CR): while a
+   stage/unstage button is hovered or keyboard-focused, the view puts
+   the action's class on exactly the rows that click will submit — a
+   file's own row, or a folder's whole painted subtree within its zone
+   (file rows and nested folder rows alike). The tint is the button's
+   own accent at background strength: the mock's `.act.plus` was
+   --text-success and `.act.minus` --text-error, so stage previews
+   green and unstage red, using the same rgb triplets the badges and
+   diff lines already build on. Declared AFTER the hover/selected rules
+   so the preview wins while it is showing. */
+.dgit-action--stage:hover,
+.dgit-action--stage:focus-visible {
+  color: var(--text-success);
+}
+
+.dgit-action--unstage:hover,
+.dgit-action--unstage:focus-visible {
+  color: var(--text-error);
+}
+
+.dgit-row.dgit-preview--stage,
+.dgit-folder.dgit-preview--stage {
+  background: rgba(var(--color-green-rgb), 0.16);
+}
+
+.dgit-row.dgit-preview--unstage,
+.dgit-folder.dgit-preview--unstage {
+  background: rgba(var(--color-red-rgb), 0.16);
+}
+
+/* Keyboard focus: no default outline on the list container itself, but
+   while it holds focus the selected row shows an accent bar (see the
+   uncommitted/commit row rules) so up/down navigation is visible. */
+.dgit-sidebar:focus {
+  outline: none;
+}
+
+.dgit-badge {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--background-modifier-border);
+  color: var(--text-muted);
+}
+
+.dgit-badge--added,
+.dgit-badge--untracked {
+  background: rgba(var(--color-green-rgb), 0.18);
+  color: var(--color-green);
+}
+
+.dgit-badge--modified,
+.dgit-badge--renamed,
+.dgit-badge--copied,
+.dgit-badge--typechange {
+  background: rgba(var(--color-yellow-rgb), 0.18);
+  color: var(--color-yellow);
+}
+
+.dgit-badge--deleted,
+.dgit-badge--conflicted {
+  background: rgba(var(--color-red-rgb), 0.18);
+  color: var(--color-red);
+}
+
+.dgit-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dgit-action {
+  flex: none;
+  padding: 0 2px;
+  background: transparent;
+  box-shadow: none;
+}
+
+.dgit-action svg {
+  width: 14px;
+  height: 14px;
+}
+
+/* The per-row "Open note" button (CR-2026-09-11-git-pane-affordances,
+   DP2), surfacing the context menu's own action. Revealed on row hover
+   or its own keyboard focus, NOT at rest — unlike the stage buttons,
+   which stay visible: re-measured at the 180px rail floor, a file row
+   spends ~70px before its label and 14px more per depth, leaving the
+   filename ~54px at depth 4, and a second resting icon would halve
+   that while `.dgit-path` ellipsized it silently rather than visibly
+   breaking.
+
+   Hidden at rest by taking it OUT OF FLOW, not by display:none — a
+   display:none button leaves the Tab order, and focus is how the
+   keyboard reaches this one. What that actually produces: the button
+   is absolutely positioned against its ROW (`.dgit-row` is
+   `position: relative` for exactly this), at its static position —
+   the row's padding-left edge, i.e. OVER THE BADGE, not parked at the
+   row's right. Invisible (opacity 0) and inert (pointer-events: none,
+   so the badge stays the hit target), it costs the label nothing, not
+   even the row's flex gap. Because the row is its containing block it
+   scrolls with the row, and focusing it scrolls the rail's own
+   scroller — measured: Tab onto a deep row's button gives the rail
+   scrollTop 3662 and the window scrollY 0, with the button revealed
+   inside the rail's viewport (review round 2 finding 1 was the same
+   rule WITHOUT the positioned row: window scrolled 3662, rail 0).
+   On hover or :focus-visible it returns to flow (static) and the label
+   yields ~24px to it. The context menu remains the always-available
+   route, touch included. No preview tint: it stages nothing (DP4 is
+   the stage buttons' alone).
+
+   Commit-detail rows carry the same button (DP6). They are `.dgit-row`s
+   too (`.dgit-hist-file` adds nothing of its own), so the positioned
+   host above is already theirs and their scroller,
+   `.dgit-hist-files-scroll`, is the one a Tab onto a deep button moves
+   — tests/git/open-button-layout.test.ts measures both rails. */
+.dgit-open {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.dgit-row:hover .dgit-open,
+.dgit-open:focus-visible {
+  position: static;
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.dgit-diff {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.dgit-diff-header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-size: var(--font-ui-smaller);
+  position: sticky;
+  top: 0;
+  background: var(--background-primary);
+}
+
+.dgit-diff-path {
+  font-family: var(--font-monospace);
+  color: var(--text-normal);
+}
+
+/* The diff pane's "Open note" button (git-pane-affordances CR, DP2):
+   always visible — this header has room — beside the path it names.
+   Centered rather than on the header's baseline, which a glyph has
+   none of. */
+.dgit-diff-open {
+  align-self: center;
+}
+
+.dgit-diff-origin {
+  color: var(--text-muted);
+}
+
+.dgit-diff-stats {
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
+.dgit-diff-body {
+  font-family: var(--font-monospace);
+  font-size: var(--font-smaller);
+  line-height: 1.5;
+  padding: 4px 0 12px;
+}
+
+/* The requirement: diffs break lines, never scroll horizontally. */
+.dgit-line {
+  padding: 0 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 1.2em;
+}
+
+.dgit-line--add {
+  background: rgba(var(--color-green-rgb), 0.12);
+  color: var(--text-normal);
+}
+
+.dgit-line--del {
+  background: rgba(var(--color-red-rgb), 0.12);
+  color: var(--text-muted);
+}
+
+/* Word-level highlighting (git-word-diff CR): the stretch of a paired
+   line that actually changed, in a roughly 3× stronger tint of the
+   line's own color. The removed word reads at full contrast — the line
+   around it is muted, and the word is the thing to read. */
+.dgit-word--add {
+  background: rgba(var(--color-green-rgb), 0.35);
+  border-radius: 2px;
+}
+
+.dgit-word--del {
+  background: rgba(var(--color-red-rgb), 0.35);
+  border-radius: 2px;
+  color: var(--text-normal);
+}
+
+.dgit-line--hunk {
+  margin-top: 6px;
+  color: var(--text-accent);
+  background: var(--background-secondary);
+}
+
+.dgit-line--note {
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+.dgit-empty {
+  padding: 18px 14px;
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+}
+
+.dgit-empty-title {
+  font-weight: 600;
+  color: var(--text-normal);
+  margin-bottom: 4px;
+}
+
+.dgit-empty-detail {
+  overflow-wrap: anywhere;
+}
+
+/* The unified list (git-history-inline-files CR): the uncommitted row
+   pinned on top, the commits below, one scroller owning the whole rail
+   — the detail moved to its own rail, so nothing shrinks the list and
+   the keyboard walk never moves the ground under the cursor. */
+.dgit-hist-commits {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 0;
+}
+
+/* The pinned "Uncommitted file changes" row: same selection chrome as a
+   commit row, set off as a zone-like block with its dirty-count pill. */
+.dgit-uncommitted-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+  font-size: var(--font-ui-small);
+  background: var(--background-secondary);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.dgit-uncommitted-row:hover {
+  background: var(--background-modifier-hover);
+}
+
+.dgit-uncommitted-row.is-selected {
+  background: var(--background-modifier-active-hover, var(--background-modifier-hover));
+}
+
+.dgit-sidebar:focus-visible .dgit-uncommitted-row.is-selected {
+  box-shadow: inset 2px 0 0 var(--interactive-accent);
+}
+
+.dgit-uncommitted-name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--text-normal);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dgit-uncommitted-count {
+  flex: none;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  background: var(--background-primary);
+  border-radius: 9px;
+  padding: 1px 7px;
+  font-variant-numeric: tabular-nums;
+}
+
+.dgit-hist-row {
+  padding: 4px 12px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--background-modifier-border-hover, transparent);
+}
+
+.dgit-hist-row:hover {
+  background: var(--background-modifier-hover);
+}
+
+.dgit-hist-row.is-selected {
+  background: var(--background-modifier-active-hover, var(--background-modifier-hover));
+}
+
+.dgit-sidebar:focus-visible .dgit-hist-row.is-selected {
+  box-shadow: inset 2px 0 0 var(--interactive-accent);
+}
+
+.dgit-hist-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* Unpushed marker (D3): a small accent dot before the subject. */
+.dgit-hist-unpushed {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--interactive-accent);
+}
+
+.dgit-hist-subject {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-ui-small);
+  color: var(--text-normal);
+}
+
+.dgit-hist-meta {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dgit-hist-sentinel {
+  padding: 8px 12px;
+  text-align: center;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+}
+
+/* Commit detail in the detail rail (git-history-inline-files CR, DP1):
+   the full message on TOP — what this is — with the file list filling
+   the rest and scrolling on its own, so a 40-file commit and a long
+   message still can never squeeze each other. */
+.dgit-hist-files {
+  flex: 1 1 auto;
+  min-height: 3.4em;
+  display: flex;
+  flex-direction: column;
+}
+
+.dgit-hist-files-title {
+  flex: none;
+  padding: 6px 12px 2px;
+  font-size: var(--font-ui-smaller);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.dgit-hist-files-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 4px;
+}
+
+.dgit-hist-message {
+  flex: 0 1 auto;
+  max-height: 40%;
+  min-height: 3.2em;
+  overflow-y: auto;
+  border-bottom: 2px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  padding: 7px 12px 10px;
+}
+
+.dgit-hist-message-body {
+  margin-top: 3px;
+  font-size: var(--font-ui-small);
+  color: var(--text-normal);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
