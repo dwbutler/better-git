@@ -6,7 +6,7 @@
  * every landing point stubbed so assertions, not TypeErrors, decide.
  */
 import { describe, expect, it } from "vitest";
-import DivergentGitPlugin from "../src/main";
+import BetterGitPlugin from "../src/main";
 import { GIT_VIEW_TYPE, GitView } from "../src/view";
 
 interface FakeInput {
@@ -17,7 +17,7 @@ interface FakeButton {
 }
 
 function makeView(
-  plugin: DivergentGitPlugin,
+  plugin: BetterGitPlugin,
   opts: { draft?: string; barRendered?: boolean } = {}
 ): { view: GitView; input: FakeInput; button: FakeButton } {
   const view = Object.create(GitView.prototype) as GitView;
@@ -33,10 +33,10 @@ function makeView(
   return { view, input, button };
 }
 
-function makePlugin(leaves: { view: GitView }[] = []): DivergentGitPlugin {
+function makePlugin(leaves: { view: GitView }[] = []): BetterGitPlugin {
   const plugin = Object.create(
-    DivergentGitPlugin.prototype
-  ) as DivergentGitPlugin;
+    BetterGitPlugin.prototype
+  ) as BetterGitPlugin;
   (plugin as unknown as Record<string, unknown>).app = {
     workspace: {
       getLeavesOfType: (type: string) =>

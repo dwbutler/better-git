@@ -14,7 +14,7 @@
    both need it; do not duplicate it into each stylesheet.
    ══════════════════════════════════════════════════════════════════ */
 
-/* Divergent Git pane (CR-2026-07-22-divergent-git-plugin). */
+/* Better Git pane. */
 
 .dgit .dgit-root {
   display: flex;

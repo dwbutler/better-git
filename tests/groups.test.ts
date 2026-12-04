@@ -2087,9 +2087,9 @@ describe("vaultRelativePath (git-row-open-delete-icons CR)", () => {
       vaultRelativePath(
         "/Users/x/vault",
         "/Users/x/vault",
-        ".obsidian/plugins/divergent-git/data.json"
+        ".obsidian/plugins/better-git/data.json"
       )
-    ).toBe(".obsidian/plugins/divergent-git/data.json");
+    ).toBe(".obsidian/plugins/better-git/data.json");
   });
 });
 

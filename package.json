@@ -1,7 +1,7 @@
 {
-  "name": "divergent-git",
-  "version": "0.1.0",
-  "description": "A live Sourcetree-style git change pane for the vault's repository.",
+  "name": "better-git",
+  "version": "1.0.0",
+  "description": "See your vault's git changes as they happen. Stage, diff by word, commit, push, and browse history from a side pane.",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
@@ -12,7 +12,7 @@
     "obsidian",
     "obsidian-plugin"
   ],
-  "author": "Divergent Systems",
+  "author": "David Butler",
   "license": "MIT",
   "devDependencies": {
     "@types/node": "^20.11.0",

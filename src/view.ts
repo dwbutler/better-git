@@ -124,7 +124,7 @@ import {
   resetKind
 } from "./write";
 
-export const GIT_VIEW_TYPE = "divergent-git";
+export const GIT_VIEW_TYPE = "better-git";
 
 /**
  * The two Electron `shell` methods the pane uses on rows Obsidian does
@@ -3214,11 +3214,10 @@ export class GitView extends ItemView {
               // history.
               this.lastAppliedPrefill = null;
               new Notice("Committed");
-              // Commit-boundary signal (CR-2026-08-03-session-review-
-              // autocommit): the chat plugin listens and prunes its
-              // per-session changed-file sets. Namespaced; carries no
+              // Commit-boundary signal for any other plugin that wants
+              // to know a commit landed. Namespaced; carries no
               // payload — listeners re-ask git for the truth.
-              this.app.workspace.trigger("divergent-git:commit");
+              this.app.workspace.trigger("better-git:commit");
             } else if (res.kind === "timeout") {
               new Notice(
                 "Commit timed out — a hook or signing step may be stuck; check in a terminal."

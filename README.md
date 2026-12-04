@@ -1,6 +1,7 @@
-# Divergent Git
+# Better Git
 
-A live Sourcetree-style git change pane for the vault's repository.
+See your vault's git changes as they happen. Stage, diff by word, commit, push,
+and browse history from a side pane.
 
 An [Obsidian](https://obsidian.md) plugin. It works on its own: install it,
 enable it, and it reads and writes ordinary Markdown notes in your vault. No
@@ -9,11 +10,11 @@ account, no server, no other plugin required.
 ## Install
 
 **From Obsidian.** Settings → Community plugins → Browse → search for
-"Divergent Git" → Install → Enable.
+"Better Git" → Install → Enable.
 
 **Manually.** Download `main.js`, `manifest.json`, and `styles.css` from the
 [latest release](../../releases/latest), put them in
-`<your vault>/.obsidian/plugins/divergent-git/`, then reload Obsidian and
+`<your vault>/.obsidian/plugins/better-git/`, then reload Obsidian and
 enable the plugin under Settings → Community plugins.
 
 ## Your data
@@ -41,7 +42,7 @@ the build itself is happy on it. Any current LTS release works.
 
 ## One of a family
 
-Divergent Git is one of a family of small, independent Obsidian plugins built
+Better Git is one of a family of small, independent Obsidian plugins built
 around the same idea — that your planning data should stay plain Markdown you
 own. It is designed to be useful entirely on its own.
 

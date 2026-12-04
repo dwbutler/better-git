@@ -1,13 +1,9 @@
 /**
- * Composition root for the **Git** plugin (id: divergent-git), the suite's
- * fourth plugin (CR-2026-07-22-divergent-git-plugin) — a live
- * Sourcetree-style change pane over the vault's git repository. Desktop
- * only (`isDesktopOnly: true`): it spawns the system git binary.
+ * Composition root for **Better Git** (id: better-git) — a live change
+ * pane over the vault's git repository. Desktop only
+ * (`isDesktopOnly: true`): it spawns the system git binary.
  *
- * This file is the ONLY git module that touches the Obsidian Plugin
- * lifecycle; everything under src/divergent-git/ imports nothing outside
- * this directory (the extractability boundary, enforced by
- * tests/boundary/imports.test.ts).
+ * This file is the ONLY module that touches the Obsidian Plugin lifecycle.
  */
 import { FileSystemAdapter, Plugin, WorkspaceLeaf } from "obsidian";
 import {
@@ -29,7 +25,7 @@ import {
 import { GitRunner } from "./runner";
 import { GIT_VIEW_TYPE, GitView } from "./view";
 
-export default class DivergentGitPlugin extends Plugin implements GitHost {
+export default class BetterGitPlugin extends Plugin implements GitHost {
   async onload(): Promise<void> {
     this.registerView(
       GIT_VIEW_TYPE,

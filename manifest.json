@@ -1,9 +1,10 @@
 {
-  "id": "divergent-git",
-  "name": "Divergent Git",
-  "version": "0.1.0",
+  "id": "better-git",
+  "name": "Better Git",
+  "version": "1.0.0",
   "minAppVersion": "1.12.7",
-  "description": "A live Sourcetree-style git change pane for the vault's repository.",
-  "author": "Divergent Systems",
+  "description": "See your vault's git changes as they happen. Stage, diff by word, commit, push, and browse history from a side pane.",
+  "author": "David Butler",
+  "authorUrl": "https://github.com/dwbutler",
   "isDesktopOnly": true
 }

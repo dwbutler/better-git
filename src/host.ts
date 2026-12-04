@@ -1,11 +1,8 @@
 import type { App } from "obsidian";
 
 /**
- * The narrow surface the git view needs from its host plugin. Defined inside
- * this subtree so git code imports nothing outside `src/divergent-git/` —
- * the extractability boundary the planner split established
- * (tests/boundary/imports.test.ts). The composition root (`main.ts`)
- * implements it; tests can supply a stub.
+ * The narrow surface the git view needs from its host plugin. The
+ * composition root (`main.ts`) implements it; tests can supply a stub.
  */
 export interface GitHost {
   readonly app: App;
