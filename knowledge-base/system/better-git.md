@@ -1,0 +1,1064 @@
+# Better Git (`better-git`)
+
+Current shipped behavior. A live Sourcetree-style change pane over the
+git repository that contains the vault: a hierarchical tree of uncommitted
+changes, a commit bar, commit history with inline per-file diffs, and
+per-row actions.
+
+The pane's view type is `better-git`. It opens from the ribbon icon or the
+command **Open Git** (`better-git:open-git`), which reveals the existing
+pane or opens one in a new tab.
+
+**Desktop only** (`manifest.json` sets `isDesktopOnly: true`). The plugin
+spawns the system `git` binary, so it was never mobile-capable — a fact
+worth holding onto, because it is what makes the Electron paths below
+unconditional rather than a degradation branch.
+
+## Where the repository comes from
+
+**The vault folder, always.** There is no setting. The pane probes the
+vault base with `git rev-parse --show-toplevel` and adopts whatever root
+git reports.
+
+That single probe is what makes a **vault nested inside a larger repo**
+work: git walks up from the vault and returns the real root, and rows are
+repo-relative from there.
+
+An earlier version had a `repoPath` setting that could point the pane at a
+repo that was not an ancestor of the vault. It was removed: nobody used it,
+and the nested-repo behavior it claimed was actually being done by
+`rev-parse`, not by the setting. The plugin registers no settings tab and
+never reads a `data.json`.
+
+`configGeneration` / `reconfigure()` (`view.ts`) survive that removal as
+**dormant machinery**. `onOpen()` is the only `reconfigure()` caller, so the
+generation only ever goes 0 → 1 and the supersession guards never fire in
+practice. They are kept deliberately as the guard any future re-resolve
+trigger would need; do not read this as a live view rebinding to another
+repo, which no code path produces.
+
+## Rows are git rows, indexed or not
+
+**Every row `git status` reports is actionable.** Vault membership does
+not decide whether an action is offered; it decides only which mechanism
+the action uses.
+
+The failure that forced this: `.obsidian/**` is inside the vault directory
+and often tracked by git, but Obsidian does not index it unless hidden
+files are shown. When one boolean — "did Obsidian index this path?" —
+gated open, remove, and reset-of-untracked, those rows rendered with no
+actions even though they are ordinary repo dirt.
+
+### The mechanism switch
+
+`vaultRelativePath()` (`groups.ts`) still answers "does this path map
+into the vault", and `indexedEntryAt()` (`view.ts`) turns that into the
+indexed `TAbstractFile` or `null`. Two different situations collapse to
+the same `null` deliberately — the path may fall outside the vault, or
+sit inside it and simply not be in the file index — because Obsidian can
+represent neither.
+
+`vaultRelativePath()` covers **three** layouts — repo == vault, repo
+inside the vault, and vault inside a larger repo — and is the exact
+inverse of `repoRelativePath()` (`review.ts`). **The two must stay
+symmetric.** A layout one handles and the other does not is not a
+missing feature but a silent mis-classification: while this function
+lacked the third branch, every indexed note in a vault nested inside a
+larger repo mapped to `null` and took the unindexed branch of the table
+below.
+
+**A symlinked vault path sends every row down the unindexed branch.**
+`vaultRelativePath()` compares `git rev-parse --show-toplevel`
+(symlink-resolved) against `FileSystemAdapter.getBasePath()` (as-opened)
+by exact string (`normalizeRoot()` only normalizes separators and trailing
+slashes), so a vault opened through a symlinked or synced path matches
+neither root and maps every row to `null`. That means an ordinary indexed
+note's Remove goes to the **system** trash rather than the vault trash.
+Both are recoverable, but it is the one input that silently changes which
+trash can a file lands in. Not yet fixed; the fix would be to resolve both
+roots to real paths before comparing.
+
+**Each action narrows only as far as it needs.** Open resolves further,
+to a `TFile`, because `workspace.openFile` takes nothing else; Remove
+uses the entry as-is, because `fileManager.trashFile` accepts any
+`TAbstractFile`. Narrowing once for both would route an indexed
+non-`TFile` entry to the *system* trash — bypassing the vault trash
+policy for a path Obsidian does index. `git status` emits file paths, so
+no such row is reachable today; the dispatch is correct on purpose
+rather than by accident.
+
+| Action | Indexed row | Unindexed row |
+|---|---|---|
+| Stage / unstage | `git add` / `git restore --staged` on the repo path | identical — never consults the vault |
+| Reset (tracked) | `git checkout --` | identical |
+| Reset (**staged deletion**) | `git restore --source=HEAD --staged --worktree` | identical — never consults the vault |
+| Reset (**staged deletion, anything in the way**) | **refused** — no command runs | identical |
+| Reset (**untracked**) | `fileManager.trashFile()` | Electron `shell.trashItem()` |
+| Commit / push | repo-wide | identical |
+| **Open** | `workspace.getLeaf("tab").openFile()` | Electron `shell.openPath()` |
+| **Remove** | `fileManager.trashFile()` | Electron `shell.trashItem()` |
+
+Stage, unstage, reset and commit run the git CLI on repo-relative paths
+and never need a `TFile`.
+
+### `.obsidian/**` is live plugin state, and the pane will act on it
+
+Many of the rows this unblocks are Obsidian's own configuration, and Reset
+and Remove work on them. That is the point — committing `.obsidian/**` is a
+common need — but it cuts both ways: **resetting or removing a config file
+pulls state out from under a running Obsidian.**
+
+Nothing special-cases it, deliberately. A config file is repo dirt like
+any other, and a pane that silently refused to act on some rows is the
+behavior this design removed. What protects you is what protects every
+other row: the confirm dialog, and the fact that both trash branches are
+recoverable.
+
+Practical consequences worth knowing before you click:
+
+- Obsidian holds much of this state in memory and **rewrites it on exit
+  or on change**, so a reset config file can be overwritten moments later
+  by the running app. The pane is not the last writer.
+- `community-plugins.json`, `workspace.json` and `plugins/*/data.json` are
+  the ones that bite — removing a plugin's `data.json` loses its
+  settings, and Reset on `workspace.json` rearranges your panes under you.
+- The row may not refresh the way other rows do: vault events only fire
+  for files Obsidian indexes, so `.obsidian/**` changes reach the pane
+  through the git-dir watch or the window-focus backstop (see *Refresh
+  channels* below).
+
+### Removal stays recoverable in both branches
+
+There is deliberately no `fs` fallback for removal: a silent bypass would
+make the same icon reversible in one repo and permanent in another. The
+system trash answers that objection rather than overruling it: it keeps
+every Remove recoverable. Only the trash can differs — Obsidian's trash
+versus the OS's — and **the confirm modal names which one**, so the user
+is told where to look to undo it. `confirmCopy()` (`menu.ts`) takes an
+`indexed` flag for exactly this; promising "your vault trash"
+unconditionally would be false for the Electron path.
+
+Nothing here unlinks a file.
+
+The mechanism is re-resolved **at execute time**, inside the write queue,
+not when the menu opened — a file that becomes indexed (or vanishes)
+while the confirm dialog is open is handled by whatever works then. The
+`indexed` flag passed to the modal only picks its wording.
+
+**So the modal's naming is a statement about the moment you were asked,
+not a guarantee about the moment the write runs.** If indexing changes
+in between — hidden files toggled for an `.obsidian/**` row, the queue
+holding earlier writes — the file can land in the other trash can from
+the one the dialog named. Both remain recoverable, which is the property
+that actually matters, so this is a wording risk rather than a safety
+one. The alternative would be to capture the mechanism at menu time and
+execute it later regardless, which trades a rare naming mismatch for
+acting on a stale view of the vault; re-resolving is the safer half of
+that trade. Do not "fix" this by pinning the mechanism at confirm time.
+
+### Electron access
+
+Both fallbacks reach Electron through a lazy, guarded `require`, with
+`electron` an esbuild external (the host supplies it; it is not a package
+dependency). `view.ts` declares the two-method shape it uses locally
+rather than depending on `@types/electron`.
+
+**The two methods fail differently, and this is the easy bug:**
+
+- `shell.openPath()` **resolves with a non-empty error string** on
+  failure — the empty string is success. A bare `.catch()` swallows every
+  real failure.
+- `shell.trashItem()` **rejects**.
+
+Each call site handles its own shape and surfaces a `Notice`; neither
+throws into the view. The `require` itself is guarded and degrades to a
+Notice, which is defence in depth rather than a mobile path — the plugin
+is desktop-only, so Electron is always present.
+
+## The folder tree's `/` row and the zone sweep
+
+Each zone (staged, unstaged) paints a hierarchical tree. Every folder row
+carries a stage/unstage button that acts on **its whole subtree within its
+own zone**. Three facts about the `/` row ship together, because two of
+them are only safe as a pair.
+
+**`/` is always painted when the zone has any changes at all** —
+directly at the root, in subfolders, or both. It used to appear only
+when a root-level file happened to be dirty, so its presence tracked an
+irrelevant fact about where your changes sat, and the only zone-wide
+control went with it. An empty zone still paints nothing; `/` is not an
+exception to that.
+
+**`/`'s button sweeps the entire zone, recursively**, which is what every
+other folder row already meant. It used to submit root-level files only,
+while reading `Stage all files at the repository root` — a control that
+stages three of your twenty changes is worse than a missing one, because
+the count drops and the sweep looks done. Its label now reads **`Stage
+all files in this repository`** (and the unstage mirror). **This is the
+one-click sweep**; no separate zone-header control exists, deliberately,
+because a second control one row above an identical one only makes users
+wonder how they differ.
+
+**The zone boundary is what keeps this safe.** Each zone gets its own
+tree, so `/` can never reach another zone's files. Staging never consults
+the vault, so rows Obsidian does not index are included like any other.
+
+**`/`'s hover preview tints every row its click will submit.** Before the
+recursive button, tinting only `/` and its own files was truthful by
+accident. Making the button recursive without fixing the preview would
+have made it lie — staging everything while highlighting a fraction —
+and that matters more than it sounds, because **no stage or unstage
+control confirms**. The preview *is* the confirmation (modals are reserved
+for Reset and Remove), so preview and action must describe the same files
+or that choice is unfounded. The tests assert the two agree rather than
+checking each alone.
+
+### Two things the sweep deliberately did NOT change
+
+**No row's indentation moved.** The obvious fix — painting top-level
+folders one level deeper so `/` becomes their true parent — would have
+worked and was rejected. A row's `depth` drives three things: the
+rendered indent (`--dgit-depth`, 14px a level), `previewTargets`'
+descendant resolution, and `navRowsOf`'s keyboard parent links.
+Re-depthing shifts every folder right and makes Left on a top-level
+folder start moving to `/` instead of being the documented no-op. `/` is
+special-cased in `previewTargets` instead, which changes exactly the one
+thing that was wrong.
+
+**`/` stays collapsible, and its toggle still governs its own direct
+files only.** Collapsing it does not hide the top-level folders, because
+they are painted as its siblings rather than its children. One case
+follows: a `/` row with no direct files, whose collapse therefore hides
+nothing. That is the accepted cost of not re-parenting the tree.
+Collapsing a whole zone from `/` is not a feature anyone asked for, and
+it would hide the very rows its own sweep button previews.
+
+That sibling relationship has one more consequence, caught by the
+generated keyboard property test: **Right on an open `/` with no direct
+files is a no-op.** Every other open folder paints at least one child, so
+Right could once step to the next painted row unconditionally. It now
+checks that the next row is actually a child.
+
+## Menu availability
+
+`rowMenuItems(change, status, recreatedPaths)` (`menu.ts`) is a pure
+function of the row's kind and area, plus the two collision sources the
+staged-deletion cell alone consults. **It takes no vault parameter** —
+there is nothing left for a caller to say, and keeping one would be a
+live re-entry point for the vault gating described above. Both extra
+arguments default to null, and a null pair reproduces the plain
+kind/area table exactly.
+
+The menu items are **Open note**, **Reset changes** and **Remove file**,
+offered per kind:
+
+- **conflicted** — open only. Mid-merge is the worst moment for a
+  one-click discard.
+- **deleted, unstaged** — reset only. Nothing to open, nothing to remove;
+  `checkout --` restores it from the index.
+- **deleted, staged** — reset only, and it means the same thing. Nothing
+  to open, nothing left to remove; Reset undeletes. **Unless the path has
+  been recreated in the working tree — or ANY path the restore would
+  write has been occupied — in which case the row offers nothing.** That
+  includes when the recreated file is `.gitignore`d and `git status`
+  reports no second row for it at all; when it differs only in **case**
+  on a case-insensitive volume, where git reports it under a spelling
+  that matches no exact comparison; and when the thing in the way is at
+  a **parent component** rather than the path itself, which the restore
+  destroys just as surely. See *When something is in the way of the
+  restore* below.
+- everything else — open, reset, remove.
+
+**No row KIND offers an empty menu** — but one row STATE does: a staged
+deletion whose path has been recreated. The branch in `showRowMenu()`
+that shows nothing for an empty descriptor list is therefore live, not
+merely a contract held in reserve.
+
+An untracked reset **is** a trash operation (there is no committed state
+to restore), so it confirms with removal wording and routes through the
+trash path.
+
+Reset and Remove both confirm in a modal (`confirm.ts`) that names the
+file and the exact consequence, with **Cancel focused**, so Enter destroys
+nothing. The copy is built from the row captured when the menu opened, so
+a live refresh under the dialog cannot retarget it.
+
+### Reset restores a file to its committed state — on every row
+
+That one sentence is the whole user-facing meaning of Reset. Discarding
+edits and undeleting a file look different but are the same operation
+under it: on **both** deleted rows, staged and unstaged, Reset means
+*undelete*, and both leave `git status` empty so the row disappears
+rather than moving zones (measured against git 2.54.0).
+
+What the staged deletion needs is **only a different implementation**,
+and the rule narrows precisely:
+
+> **Reset never touches the index — EXCEPT on a staged deletion, where
+> the file cannot be restored any other way.**
+
+The `except` is load-bearing in both directions.
+
+- `resetArgs()` — `git checkout -- <path>` — is what every other row
+  kind uses. It restores from the INDEX, not HEAD, which is what keeps a
+  **staged-only modification's reset a no-op rather than a surprise
+  unstage**. Unstage has its own control and the two stay distinct.
+- `restoreStagedDeletionArgs()` — `git restore --source=HEAD --staged
+  --worktree -- <path>` — serves that one cell. A staged deletion is
+  dropped from the index and *normally* absent from the working tree
+  too, so `checkout --` matches no pathspec and errors; only HEAD still
+  holds the file. (*Normally* is load-bearing: the path can be occupied
+  again, and that is the collision the guard above refuses.) One
+  atomic command, deliberately, rather than `restore --staged` followed
+  by `checkout --`: the two-step can fail between its halves and leave
+  the deletion unstaged with the file still gone, and there is no reason
+  to buy that state.
+
+**Do not read this as Reset acquiring a second vocabulary.** It acquired
+one extra mechanism for one row kind. The previous rule — an empty menu,
+because restoring would have to touch the index — was right about the
+mechanism and wrong about the menu: the working path was Unstage →
+Reset, and nothing in the UI said so, so the empty menu read as a defect.
+
+On an unborn branch the HEAD-sourced restore fails with
+`fatal: could not resolve 'HEAD'`. Unreachable in practice — a staged
+deletion needs a commit to have been deleted from — and noted only so
+nobody wires it a fallback it never needs.
+
+### When something is in the way of the restore
+
+#### The invariant
+
+**`git restore --source=HEAD --staged --worktree -- <path>` writes MORE
+THAN `<path>`.** It creates every missing ancestor directory on the way
+there, and it does so with `state->force = 1`: `create_directories()` in
+git's `entry.c` runs `mkdir(ancestor)` and, on `EEXIST`, **`unlink()`s
+whatever is in the way** before retrying. So restoring `notes/a.md`
+may write `notes` and `notes/a.md`, and an untracked file or symlink at
+`notes` is destroyed by it (measured against git 2.54.0).
+
+So the guard is stated as an **invariant over every path the restore
+touches**, not as a check on the leaf:
+
+> **The restore is safe only if, for every path it may write — the leaf
+> and each ancestor component — either nothing exists there, or what
+> exists is what the restore would legitimately create: a DIRECTORY for
+> an ancestor, and nothing at all for the leaf.**
+
+That framing is deliberate and it is the fifth attempt. Five review
+rounds each found a different *shape* of the same hazard (an untracked
+recreation; an **ignored** recreation; a recreation arriving **after**
+the cached checks; a **case-only** recreation; a file at an **ancestor**)
+and the first four fixes were per-shape. Five-for-five is the evidence
+that per-shape was the wrong structure, so the rule is now written once,
+over a path set, and each signal implements it.
+
+`restoreTouchedPaths(path)` (`menu.ts`) is the path set, root-most first.
+Every signal consumes it:
+
+| Signal | How it applies the invariant |
+|---|---|
+| `status.untracked` | an untracked row at the leaf **or at any ancestor** collides |
+| `git ls-files --others` | probed with the leaf **and every ancestor** as pathspecs; an ancestor coming back under its own name is a collision, since `ls-files` names untracked files but never plain directories |
+| `lstat` under the repo root | each component walked root-most first; an ancestor that is a **directory** continues, anything else refuses, and anything at the leaf refuses |
+
+**An ancestor that is an ordinary existing directory is NOT a
+collision**, and that is load-bearing rather than incidental: `notes/`
+being a real directory is the ordinary shape of a staged deletion, git's
+`mkdir` gets `EEXIST` on it and simply walks in, and an invariant broad
+enough to refuse there would disarm the entire feature. It is asserted
+explicitly (`tests/runner.test.ts`, *THE MUST-NOT-BREAK CASE*).
+
+**The refusal names what is actually in the way**, which for an ancestor
+obstruction is the ancestor. Telling the user "cannot restore
+`notes/a.md`, a file exists there" when the problem is `notes` sends them
+looking at a path where nothing exists at all.
+
+#### The plain shape: the deleted path itself recreated
+
+`git rm a.md` followed by writing a new `a.md` is an ordinary sequence —
+delete a note, then start it again — and git reports it as **two rows for
+one path**:
+
+```
+D  notes/a.md      # the staged deletion
+?? notes/a.md      # the new, untracked file
+```
+
+The restore would overwrite the new file with HEAD's content. That
+content was never committed and never staged, so **no trash of either
+kind holds a copy and nothing in git does either** — it is simply gone
+(measured against git 2.54.0). That is exactly what the pane must never
+do: a destructive action that is not recoverable.
+
+**So the pane refuses rather than preserves.** The row's Reset item is
+**withheld entirely** — a collided staged deletion offers an empty menu,
+and right-clicking it opens nothing at all. Refusing needs no backup
+location, no naming policy, and no new failure mode; every preserving
+design invents at least one, for a case the user resolves in one step:
+move the new file aside, then Reset. The remedy is what the Notice says,
+and it is proven to work (`tests/runner.test.ts`).
+
+**The decision is pure and lives in `menu.ts`** —
+`stagedDeletionCollides(change, status, recreatedPaths)`. It takes the
+whole `GitStatus` rather than a boolean, because the collision is a fact
+about the status model and not about the row: a single `FileChange`
+cannot express "a second row exists for this path". It applies the
+invariant over `restoreTouchedPaths(change.path)`, so an untracked row at
+a parent collides too — a case where **the pane was displaying the row it
+was about to destroy**, since `? notes` is an ordinary untracked row.
+
+#### The check that decides runs at EXECUTION time, and fails closed
+
+There are **four** checks, and only the fourth is the guard. The first
+three — `rowMenuItems()` at menu-build time, `runRowAction()` at click
+time, and the confirm callback when the modal closes — all read the
+pane's **cached** `status` and `recreatedPaths`, and all three fire
+*before* the write is even enqueued. A file recreated after the last
+refresh is invisible to every one of them:
+
+- while the confirmation modal sits open, or
+- while the write waits its turn in the serial queue behind other
+  writes.
+
+So `runRestoreStagedDeletion()` (`view.ts`) runs the collision check
+**itself, inside the queued write, immediately before
+`restoreStagedDeletionArgs`** — after the queue has drained ahead of it,
+against the **live** filesystem, consulting `recreatedPaths` not at all.
+The ancestor walk runs there too: it is one check over the whole path
+set, not a leaf check with an extra step bolted on.
+
+The residual gap is the **process-level race** any filesystem has — the
+probe and the restore are two `execFile` spawns, so a file created
+between them is still destroyed. That is the accepted TOCTOU residual and
+closing it absolutely would mean abandoning `restore --worktree`
+entirely. It is narrow: it needs a concurrent writer hitting a
+millisecond window. Every gap the review rounds found was **wider than
+that and was not it** — each needed no race at all.
+
+That check is **two signals, not one** — a git probe and a filesystem
+`lstat` walk, combined fail-closed by `combineVerdicts()`. Why both, and
+why neither alone, is *Two signals: git and the filesystem* below.
+
+The earlier three are **kept, as cheap front-ends rather than as the
+guard**. They cost an array scan; they give the *menu* its right shape,
+so a collided row offers nothing instead of an item that would refuse;
+and they stop the modal from describing its check at all on a row we
+already know is collided. The execution-time check is what that sentence
+rests on — **and it does not make any outcome unconditional**, which is
+why the modal promises none. It says *"It checks that path first, and
+stops if it finds anything there"*: a description of what the guard
+does, not of what will be true afterwards.
+
+**Two absolutes were tried here first, and the residual falsified both.**
+The copy once read *"Nothing is discarded."*, and later *"...if anything
+has reappeared at that path, this is cancelled rather than written
+over"* — the second promises the refusal always fires, which inside the
+residual window it does not: nothing refuses after the restore process
+starts, and the entrant is overwritten. **Any wording here that
+guarantees a result is false inside a race the code admits it has**; the
+working rule is to state the check and let the guard's own Notice speak
+when it fires. **The confirm callback stays synchronous** — making it
+async would move an early check slightly later without closing anything,
+because the write still queues behind it.
+
+**And it FAILS CLOSED.** The combined check yields one of four verdicts
+(`CollisionVerdict` in `menu.ts`, every producer pure and tested):
+
+| Verdict | Meaning | Restore |
+|---|---|---|
+| `clear` | **both** signals succeeded and found nothing | **runs** |
+| `collided` | the git probe found a file or directory there | refused |
+| `occupied` | the **filesystem** found something git did not report — the case-only collision | refused |
+| `unknown` | **either check itself failed** | refused |
+
+`unknown` is the point, and it dominates: if *either* signal is
+inconclusive the answer is `unknown` and the restore refuses. An
+undetermined answer must never read as safe on the one command in this
+pane that destroys an uncommitted file with no trash of any kind behind
+it. `clear` is reachable **only** when both signals independently say
+nothing is there.
+
+The refusals carry **different** Notice text (`refusalNotice()`), because
+the user's remedy differs in each — and because the path they must act on
+is not always the row's path:
+
+- *"a new file now exists at that path. Move it aside first"* is
+  something they can act on.
+- *"`readme.md` already exists on disk, and this filesystem treats those
+  as the same file. Move `readme.md` aside first"* names the path the
+  user can actually **find**. Naming `Readme.md` — the spelling the
+  staged deletion carries and the user never typed — would send them
+  looking for a file that is not there under that name.
+- *"`notes` exists and is not a folder, so it is in the way. Restoring
+  would DELETE `notes`"* names the **ancestor**, which is the only path
+  the user can find: there is nothing at `notes/a.md` at all, and naming
+  it would read as the pane being broken. The wording states the deletion
+  explicitly because that is what git does to it. It is the same message
+  whichever signal noticed, since both mean the identical thing.
+- *"could not determine whether anything exists at that path or on the
+  way to it"* is not actionable, and telling them any of the above when
+  this happened sends them hunting for a file that may not exist. The
+  wording covers the **way to** the path as well as the path, because the
+  walk can fail on an ancestor.
+
+`refusalNotice()` is the **only** place this text is written. Three
+sites refuse — click time, confirm time, execution time — and two of
+them once hand-wrote their own copy, one of them truncated so it dropped
+the *"Move it aside first"* remedy. All three now call the helper, which
+is what the helper was for.
+
+The same fail-closed rule applies at the *source*: `probeStagedDeletions()`
+puts a path whose probe **failed** into `recreatedPaths`, rather than
+letting it drop out of the set — where it was indistinguishable from
+"probed fine, found nothing". That field only ever shapes a menu, and a
+menu has one way to say no, so it carries no third state; the
+`collided`/`unknown` distinction lives at the execution-time check,
+which is where it changes what the user is told.
+
+All of this is asserted against the **real git binary** in
+`tests/runner.test.ts` (`execution-time collision guard (real git)`):
+the file is recreated after every cached check has passed and while the
+write sits in the queue, and the assertion is that the user's bytes are
+still on disk afterwards. The neighbouring case characterises the same
+sequence **without** the guard, so the hazard is measured rather than
+assumed.
+
+#### Two signals: git and the filesystem
+
+**Every git-side comparison in this guard is exact, and that is not
+enough.** `stagedDeletionCollides` tests `touched.includes(u.path)` over
+`restoreTouchedPaths(change.path)` — the leaf and every ancestor, per the
+invariant above. Each comparison is string-equal, and git's own pathspec
+matching is case-sensitive under `GIT_LITERAL_PATHSPECS=1`. On a
+**case-insensitive filesystem** — the macOS default, where git sets
+`core.ignorecase=true` — that exactness is a hole:
+
+```
+git rm Readme.md          # staged deletion at Readme.md
+echo PRECIOUS > readme.md # note the case
+
+git status --porcelain=v2 -uall
+  1 D. ... Readme.md      AND      ? readme.md     # same inode
+
+git ls-files --others -z -- Readme.md
+  (empty)                                           # probe says "clear"
+
+git restore --source=HEAD --staged --worktree -- Readme.md
+  readme.md is gone; Readme.md holds HEAD's content
+```
+
+`Readme.md` and `readme.md` are **the same file** on such a volume, so
+the restore destroys the user's bytes — while `status.untracked`'s path
+fails `===` and the targeted probe returns empty. Without the filesystem
+signal the verdict would be `clear`, not `collided` and not `unknown`,
+and the destructive command would run (reproduced end-to-end against git
+2.54.0).
+
+**This is materially wider than the accepted TOCTOU residual and is not
+it.** The residual needs a millisecond race between two process spawns.
+This needs no race, no concurrent writer, and no timing at all: the
+colliding file could have existed for a week with the pane fully
+refreshed.
+
+**So the guard asks the filesystem as well as git.** `fsOccupancy()`
+(`view.ts`) does an `lstat` of `<repoRoot>/<path>`, and the volume
+resolves the name in **its own case semantics** — the same resolution
+the restore's own `open()` will perform. That is correct on a
+case-insensitive volume *and* on a case-sensitive one, without the
+plugin having to detect which it is on.
+
+**`lstat`, not `stat` or `existsSync`.** Both of the latter follow
+symlinks, so a **dangling symlink** at the path would report "nothing
+here" while still occupying the path the restore writes through.
+
+**Both signals are kept; neither subsumes the other.**
+
+| Signal | Sees | Blind to |
+|---|---|---|
+| `git ls-files --others` | an ignored recreation (no `--exclude-standard`); a **directory** at the leaf, via `collidesWithProbe`'s `path/` prefix rule; a file or symlink at an **ancestor**, since the ancestors are passed as pathspecs | anything whose name differs only in **case** — git's pathspec match is exact, at the ancestors exactly as at the leaf |
+| `lstat` walk under the repo root | a case-only occupant at the leaf **or at an ancestor**; a dangling symlink; a symlink at an ancestor, which `stat` would have reported as a harmless directory; anything present that git declines to report | an **ignored** recreation is invisible to git but not to `lstat`, so this direction has no blind spot the probe covers — the probe is kept for the rule it states explicitly and for the ignored case's history |
+
+**Both remain load-bearing**, and this is measured rather than argued:
+with `git rm Notes/a.md` and a file at `notes` on a case-insensitive
+volume, `ls-files --others -z -- Notes Notes/a.md` returns **empty** —
+the ancestor pathspec `Notes` cannot match the entry `notes` — while
+`lstat("Notes")` succeeds and reports a non-directory. Only the
+filesystem walk refuses there. Removing it fails a test
+(`tests/runner.test.ts`, *BOTH signals are load-bearing*).
+
+They are OR-ed with **unknown dominating** (`combineVerdicts()`, pure and
+table-tested). `collided` outranks `occupied` when both fire, because
+git's answer is the more specific one; `occupied` is reserved for the
+case git could not see, which is exactly when its distinct wording is
+needed.
+
+**Failure behavior, by kind:**
+
+| What failed | Verdict | Restore |
+|---|---|---|
+| `lstat` returns `ENOENT` for a component | `clear` from this signal | git's verdict decides |
+| `lstat` finds an **ancestor** that is a directory | the walk continues to the next component | the normal case |
+| `lstat` finds an **ancestor** that is a file or a symlink | `occupied`, naming the ancestor | **refused** |
+| `lstat` returns `ENOTDIR` at the leaf | `occupied` — a parent is not a directory, which is the hazard itself | **refused** |
+| `lstat` returns anything else — `EACCES`, `EIO`, `ELOOP` | `unknown` | **refused** |
+| repo root unresolved, or `require` unavailable | `unknown` | **refused** |
+| the git probe exits non-zero | `unknown` | **refused** |
+
+A permissions error is the case this rule exists for: *"we could not
+look"* must never be reported as *"nothing is there"*.
+
+**The same combined check shapes the menu.** `probeStagedDeletions()`
+runs it for every staged deletion during the refresh, so a case-only or
+ancestor collision withholds the Reset item rather than offering one
+whose modal says there is nothing there to discard and which the
+execution-time guard then refuses.
+
+**What a test on a case-sensitive volume can and cannot prove.** The
+fixture sets `core.ignorecase=true` explicitly rather than inheriting it
+— but **the config alone does not reproduce the hazard**, measured on a
+case-sensitive APFS volume. There, `Readme.md` and `readme.md` are two
+genuinely different files that coexist; the restore recreates one and
+leaves the other untouched, so the user's bytes survive *with or without
+the guard*. A test asserting only "the bytes survive" would therefore
+pass for the wrong reason on a case-sensitive CI box.
+`tests/runner.test.ts` (`case-only collision (real git)`) splits
+accordingly: it probes the actual volume, asserts the end-to-end
+destruction claim only where the filesystem can express it, and asserts
+the **guard's decision** — given something present at the path, it
+refuses and names the on-disk spelling — unconditionally.
+
+#### The `?` row is not enough: the recreated file may be IGNORED
+
+**The two-row picture above is only the visible half.** `statusArgs()`
+runs `--untracked-files=all` and deliberately **not** `--ignored`, so
+when the recreated path matches a `.gitignore` rule git emits the staged
+deletion **and no `?` row at all**:
+
+```
+.gitignore:  .obsidian/*        # after a negated exception is dropped
+git rm --cached .obsidian/app.json
+echo PRECIOUS > .obsidian/app.json
+
+git status --porcelain=v2 --branch --untracked-files=all
+  => 1 D. ... .obsidian/app.json        # and NOTHING else
+```
+
+A guard reading `status.untracked` alone sees nothing, the menu offers
+Reset, all three re-checks pass, and the file is overwritten — the same
+unrecoverable loss as above, reached through a door the status model
+cannot see. A vault `.gitignore` of the shape `.obsidian/*` with negated
+exceptions is common, which is what makes this a real hazard rather than
+a curiosity (measured against git 2.54.0).
+
+So the collision is read from **two sources, OR-ed**:
+
+1. **`status.untracked`** — the `?` row, free with the status the pane
+   already reads. Covers the plain case and nothing else.
+2. **`recreatedPaths`** — filled by `probeStagedDeletions()` during each
+   refresh, which runs the **same combined check** the execution-time
+   guard uses: `worktreeCollisionProbeArgs()` plus the `lstat` walk of
+   *Two signals* above. Any verdict but `clear` puts the path in the set.
+   **One `git ls-files --others` per chunk of the deduplicated pathspec
+   set** — one call in every realistic case — and none at all when there
+   are no staged deletions, which is almost every status. See *The
+   refresh probe is batched* below.
+
+Source 1 is kept rather than replaced: it needs no git call, so the plain
+case stays guarded even when the probe has not run yet. (A probe that
+**failed** does not rely on this: it joins `recreatedPaths` outright —
+see the fail-closed rule above.)
+
+**This pair shapes the MENU, and neither is the guard.** Both are cached
+— read before the write is enqueued — so a file recreated after the last
+refresh is invisible to both. What authorises the destructive command is
+the execution-time check above, and **that** is the one whose
+degradation matters. `recreatedPaths` carries no third state because a
+menu has one way to say no; the `collided`/`occupied`/`unknown`
+distinction lives where it changes what the user is told.
+
+##### The refresh probe is batched
+
+`probeStagedDeletions()` once spawned **one `ls-files` per staged
+deletion, serially, on every refresh**. That was correct under the
+premise it was written with — a staged deletion is a rare, deliberate
+`git rm`, so the fan-out is bounded by something the user did by hand —
+and the `/` sweep retired that premise: deleting a 300-note folder in
+Obsidian and clicking `/` stages 300 deletions in one click. At ~22 ms
+per spawn (measured) the loop cost ~6.6 s, re-paid on every refresh.
+`RefreshScheduler` coalesces, so refreshes do not pile up, but the pane
+paints stale rows for the duration.
+
+`ls-files` accepts any number of pathspecs, so it is now **one spawn per
+chunk of a deduplicated pathspec set** — and that set is chunked only by
+the argv budget below, so in every realistic case it is a single spawn.
+Each row contributes its leaf and every ancestor; ancestors are shared
+between siblings, so the deduplicated list is far smaller than
+rows × depth. **The count is per chunk, not per refresh** — stating it as
+a flat "one call" would be an overstatement. Each row then reads its own
+answer out of the single result set (`probeVerdictFromSet`), and every
+rule there is keyed on that row's own path and its own ancestors, so one
+row's entries cannot be misattributed to another's.
+
+**The argv limit is handled by a conservative fixed budget**, not by
+probing the platform: `chunkPathspecs()` splits the list at **128 KiB**
+of UTF-8 path bytes. macOS `ARG_MAX` is 1 MiB and Linux's is typically
+2 MiB, but that budget also covers the environment block and the pointer
+array, and it is a limit of the `execve` the runner performs rather than
+anything this module can observe. An extra spawn per 128 KiB costs
+~22 ms; an `E2BIG` would surface as a mysterious refresh failure. The
+300-deletion case is a few tens of KiB, so it fits in a single chunk —
+**one spawn where it used to be 300**. A set large enough to exceed
+128 KiB of path bytes gets one spawn per chunk instead, which is the
+only case where the count is above one. A single path longer than the
+budget gets its own chunk rather than being dropped: probing less than
+we were asked to is the one outcome a guard like this cannot afford.
+
+**The execution-time guard is deliberately NOT batched.** It runs for one
+action on one row, so it has no fan-out to amortise — it passes that
+row's leaf and ancestors and nothing else.
+
+##### Why the probe, and NOT `--ignored` on `statusArgs()`
+
+Widening the status call is the obvious fix and it **cannot work**. Both
+spellings were measured against git 2.54.0:
+
+- `--ignored=traditional` recurses into ignored directories and emits a
+  row per file — `node_modules/**`, `build/**`, thousands of them.
+- `--ignored=matching` **collapses a wholly-ignored directory to a single
+  `! build/` record naming no files at all.**
+
+The collapse is fatal, not merely lossy. For a staged deletion at
+`build/tracked.md`, status reports `! build/` **whether the recreated
+file is `build/tracked.md` or an unrelated `build/other.md`** — the safe
+and the destructive case are *indistinguishable*. A prefix rule over that
+record refuses safe restores; a path rule misses destructive ones.
+**git's ignore reporting is not path-addressable; `ls-files` is.**
+
+`statusArgs()` therefore stays unchanged, and **no ignored entry ever
+reaches the pane** — two independent guarantees, both asserted against
+real git in `tests/runner.test.ts`: git is never asked for them, and
+`parseStatus` drops every `!` record regardless.
+
+##### `--exclude-standard` is deliberately absent from the probe
+
+`untrackedListArgs()` passes it and is right to: there "untracked" means
+*reviewable dirt*, and an ignored file is not dirt. The probe asks a
+different question — *would the restore overwrite something* — and
+`git restore --source=HEAD --staged --worktree` overwrites an ignored
+file exactly as happily as a listed one. **Adding the flag back re-opens
+the data-loss bug**, which is why `tests/commands.test.ts` pins its
+absence. The builder takes a **path list** rather than one path, because
+both callers pass several: the execution-time guard passes the leaf and
+its ancestors, and the refresh probe passes the union across every
+staged-deletion row.
+
+##### A directory at the path counts too — and the same fact is what makes ancestors safe
+
+`git ls-files --others` names the files *inside* a directory, never the
+directory itself — probing `notes/a.md` returns `notes/a.md/inner.txt`.
+`collidesWithProbe()` therefore matches the `path/` prefix as well as the
+exact path, so a directory created where the deleted file was is a
+collision like any other.
+
+**That same fact is what keeps the ancestor rule from firing on an
+ordinary folder.** Because `ls-files` never reports a plain directory
+under its own name, an ancestor coming back as `notes` can only be a
+*file* or a *symlink* — something the restore would unlink. A normal
+`notes/` shows up only through its untracked contents (`notes/other.md`),
+which the ancestor rule ignores. So the probe's ancestor check needs no
+"is it a directory?" test of its own; git's output shape supplies it.
+The `lstat` walk does test it explicitly, because `lstat` reports
+everything.
+
+##### The probe runs in the refresh, not at the check-sites
+
+`probeStagedDeletions()` fills `recreatedPaths` inside `refresh()`, under
+the same `configGeneration` guard as the status read, so **all three
+check-sites stay synchronous**. `showRowMenu()` returns a boolean the
+keyboard entrance uses to decide whether it consumed the key, and the
+confirm callback has nowhere to await; an async probe at those points
+would also open a fresh race rather than close one.
+
+### The staged deletion is the one row with no file of its own on disk
+
+Every other row kind names a file the user can see; this one names a file
+git is holding for them in HEAD. **A file may nevertheless sit at that
+path** — recreated, or an occupied ancestor — but it is not *this row's*
+file: it is the collision above, and the answer to it is to refuse, never
+to route it anywhere.
+
+So this is also the one row that must **never** reach the vault/Electron
+dispatch. Its Reset touches no `TFile`, no trash of either kind, and no
+Electron `shell`; `view.ts` short-circuits it in `runRowAction()` before
+the `indexedEntryAt()` lookup, not merely inside the callback. That
+lookup exists only to pick which trash the modal names, and there is no
+trash in this reset at all — nothing is being deleted, so the confirm
+copy is indexing-independent as a result. **The short-circuit holds even
+in the collision case**, which is exactly why it must be structural: a
+recreated file at the path would otherwise make `indexedEntryAt()`
+return something, and an answer is not a reason to trash it.
+
+## The open-note icons
+
+**Open note** is reachable three ways: the row context menu, a per-row
+icon, and an icon in the diff header. All three open through the ONE
+`openNote(path)`, so the mechanism switch — indexed → a tab, otherwise
+Electron `shell` — is identical everywhere and cannot drift.
+
+**Availability is three rules, not one, and the difference is
+deliberate.** Collapsing them "for consistency" reintroduces the bug the
+third one exists to prevent:
+
+| Surface | Gate | Why this one |
+|---|---|---|
+| Working-tree row | `rowOpenable(change)` — i.e. whatever `rowMenuItems` offers | The icon and the menu must never disagree about the same row |
+| Commit-detail row | `commitRowOpenable(file, existsOnDisk(path))` | A commit row names the file **as it was in that commit**; the row's kind describes the past, so only present existence can say whether there is anything to open |
+| Diff header | `existsOnDisk(path)` | It paints for working-tree *and* commit diffs and receives only a path — no `FileChange` to ask |
+
+`existsOnDisk` is `fs.existsSync` against the repo root, not a vault
+lookup: it must answer for paths outside the vault, must be synchronous
+to sit in a paint loop, and does not test `isFile()` because the menu
+already offers Open on anything `git status` lists — a directory row is
+handed to `shell.openPath` on both sides rather than being stricter on
+one.
+
+**None of the three consults the vault.** A path that does not map into
+the vault still gets its icon; the mapping only chooses the mechanism.
+The row icon is revealed on hover or `:focus-visible` — the filename
+column cannot afford a second always-visible control at the rail's floor
+— and the diff header's is always visible, because that header spans the
+pane.
+
+**On a working-tree row the context menu is a second route to Open; on a
+commit-detail row it is not.** Commit rows bind no `contextmenu` handler
+(they carry action `"none"` and no other controls), so there the
+hover/`:focus-visible` icon is the ONLY way to open the file. That is
+worth knowing before anyone hides it further or argues the reveal is
+harmless because "the menu is always there" — on that surface it is not.
+Keyboard reach is by Tab to the button; commit rows are outside the
+arrow walk (`navRows` is empty while a commit's detail shows).
+
+## The keyboard cursor bar
+
+The rail's keyboard cursor paints on **every** row it is on, folder rows
+included, and it is **dimmed while the rail is unfocused, full-strength
+while focused**. It was once drawn only under `:focus-visible`, which was
+survivable for a file cursor — the selected row keeps its own background,
+so the position was still legible — and not for a folder cursor, which
+has no second indicator: clicking anywhere outside the rail lost the
+user's place entirely.
+
+Both states must stay VISIBLE and stay DISTINGUISHABLE from each other:
+the failure being fixed is "I cannot find my cursor", and the focused
+/unfocused distinction is what tells the user whether typing will reach
+the rail. The bar is an inset `box-shadow`, so a selected row's own
+background and text styling remain visible underneath it.
+
+## Word-level highlighting in diffs
+
+`git diff` reports which LINES changed, and in a Markdown vault a line is a
+whole paragraph. Left alone, a one-word edit shows as the full paragraph
+in red, then again in green, with nothing pointing at the word. So the
+pane marks the changed words inside a replaced line with a stronger tint
+(`.dgit-word--add` / `.dgit-word--del`, 0.35 against the line's 0.12).
+It applies to every diff the pane shows — working tree, staged, and
+history — because they share `renderDiffBody`.
+
+**It is presentation only.** The `git diff` invocation, the parsed line
+model, the +/− stats and the 5,000-line truncation are all unchanged;
+`annotateWordDiff` (`src/word-diff.ts`) only adds optional `segments` to
+lines it can pair, and a line without them renders exactly as it did
+before. Git's own `--word-diff` was rejected because it replaces the line
+format the pane, its stats and its truncation are built on.
+
+**Which lines get marked.** Within a hunk, a run of removed lines
+immediately followed by a run of added lines is a replacement block; the
+i-th removed line pairs with the i-th added line. Surplus lines on either
+side, pure additions, pure deletions and context lines are never marked —
+the line tint already says everything. A pair is then diffed by token
+(words, whitespace runs, emoji sequences, single other characters;
+Unicode-aware, so accented and Cyrillic prose splits on words, not
+letters), and stays **plain** when any of these hold:
+
+| Condition | Why |
+|---|---|
+| The two lines are identical (only the no-newline marker differs) | Nothing to mark |
+| Similarity — 2 × unchanged characters ÷ (len A + len B) — is below **0.5** | A mostly rewritten line marked everywhere is noisier than the line tint |
+| tokens(A) × tokens(B) exceeds **1,000,000** | Bounds time and memory per pair. A ~1,360-character paragraph is ~520 tokens a side (~274k), well inside; a minified blob is not |
+| The diff's search work so far (Myers steps plus table cells, summed over every pair) cannot afford this pair within **50,000,000** | Bounds the whole diff, not just one pair: 2,500 reordered-word paragraphs stalled the pane ~5.5 s on the per-pair cap alone. Spent in pair order, so this pair **and every later one** render plain. Realistic prose edits spend ~1.5M for 2,500 pairs and are never cut |
+
+The search is Myers' shortest-edit algorithm, falling back to a plain
+LCS table (tokens(A) × tokens(B) cells) when Myers' own work would exceed
+that; both find a longest common subsequence, so the fallback changes cost,
+never the result. "Search work" in the table above counts both.
+
+A whitespace token between two changed tokens is folded into the change,
+so a replaced phrase reads as one highlight rather than a stutter.
+
+**Marking can be one-sided.** A side whose tokens are all in the common
+subsequence gets no highlight even when its partner does: a word inserted
+into a paragraph marks the inserted word on the green line and leaves the
+red line plain; a pure deletion is the mirror. That is the expected
+result, not a dropped pair.
+
+**Granularity is the word, deliberately.** On an edit like `Martha` →
+`Marta`, character-level marking would highlight a lone `h` on one side
+and nothing on the other; marking the whole word is what the eye finds.
+
+**Known limit: unspaced scripts.** Chinese and Japanese text with no
+spaces tokenizes as one long word-run, so an edit inside it marks the
+whole run or, more often, falls below the similarity floor and stays
+plain. Correct, just less useful there.
+
+## Unstaging on an unborn branch
+
+A repo with no commits yet has no `HEAD` to restore from, so the normal
+unstage — `git restore --staged` — simply fails there. Both write entry
+points (`executeGitWrite` for a row, `executeGitPathsWrite` for a folder
+set) therefore run the same fallback protocol, `executeWithUnbornFallback`
+in `write.ts`: run the restore; if an **unstage** fails with git's
+unborn-HEAD text, probe `git rev-parse --verify HEAD`; and only if that
+probe ran normally and **exited 1** fall back to `git rm --cached`.
+
+**The probe is the guard, not the error string.** `rm --cached` on a
+*born* branch would stage a deletion rather than unstage a file, so the
+message match alone must never reroute a write. Every operational
+ambiguity — the probe erroring, timing out, or exiting anything other
+than 1 — preserves the original restore failure and reports it. Anything
+that changes the fallback's admission rule belongs at the probe.
+
+**The unborn-HEAD message is matched in two spellings, and that is not
+redundancy.** git 2.54 quotes the ref (`fatal: could not resolve 'HEAD'`);
+earlier versions do not (`fatal: could not resolve HEAD`). Both are in
+use, so `isUnbornHeadMessage()` (`runner.ts`) accepts either — do not
+"simplify" it to a single literal, which is precisely how the match came
+to return false when git was upgraded under it and the fallback silently
+stopped firing. The match is otherwise deliberately narrow: `HEAD` must
+be the whole of what git could not resolve, so neither a HEAD-prefixed
+revision (`could not resolve HEAD~3`, a born-branch failure) nor the
+different unknown-revision text `git reset HEAD <path>` prints on an
+unborn branch (`fatal: ambiguous argument 'HEAD': …`) is admitted.
+
+The sibling matchers in `log.ts` (`isEmptyHistoryMessage`) and the
+`not a git repository` check in `runner.ts` key on phrases that fall
+outside git's quoted portion, so the 2.54 quoting change does not reach
+them.
+
+## Public runtime API
+
+The plugin instance exposes a small API for other plugins and for scripts
+run through `obsidian eval` (for example
+`app.plugins.plugins["better-git"].stagePaths([...])`). It is resolved by
+presence-check on the instance, never by import. **Names and shapes are a
+contract**: change them only with a major version bump. Paths cross it
+**vault-relative** in both directions; the repo mapping stays this
+plugin's business.
+
+| Member | What it does |
+|---|---|
+| `setPendingCommitMessage(message)` | Hands the commit box a message (below). Returns nothing. |
+| `stagePaths(paths)` | `git add` on those paths through the hardened runner. Never commits, never pushes. Resolves `{ ok, message }`. |
+| `reviewNumstat(paths)` | Resolves `{ additions, deletions, dirty }` for those paths, or `null` when there is no repository to ask. |
+| command `better-git:open-git` | Reveals the pane, opening it in a new tab if none exists. |
+| workspace event `better-git:commit` | Fired after a **successful** commit only, with no payload — listeners re-ask git for the truth. Not fired for a failed or timed-out commit, nor for push. |
+
+All three methods resolve the repository exactly as the view does: probe
+the vault folder and take whatever root `git rev-parse --show-toplevel`
+reports.
+
+### `setPendingCommitMessage()`
+
+The message is stored on the plugin and applied by the pane's commit bar
+(`applyPrefill()` in `review.ts`, pure and tested). It **fills an EMPTY
+box** (whitespace-only counts as empty), or **REPLACES the last message
+this pane itself applied** while the box still matches it byte-for-byte —
+the user has not touched it. Text the user typed or edited is never
+clobbered, and in that case the pending message is **discarded**, not
+held, so a stale message cannot pop into the box at some unrelated later
+render.
+
+The replace half is what lets a revision land: a caller may hand over a
+rewritten message while the first one still fills the box, and an
+empty-only rule would consume-then-refuse it — the revision silently
+dropped while the caller believed it succeeded.
+
+**Timing.** The commit bar exists only while at least one file is staged.
+If a bar is on screen the message applies immediately; otherwise it waits
+on the plugin and applies when a bar next renders. A second call before
+then replaces the first. After a successful commit the applied message is
+spent: the next handoff keys off the box as the user left it.
+
+### `stagePaths()`
+
+**It fails on any dropped path, total or partial.** `mapToRepo()` returns
+only its successes, so a caller looking at the result alone cannot
+distinguish an empty answer from an empty request, nor a full mapping
+from a partial one. That is how the method once came to return
+`{ok: true}` after staging nothing. `unmappedPaths()` (`review.ts`, pure
+and tested) makes the drop visible, and the method reports `{ok: false}`
+with the offending paths and stages nothing. With no repository it
+reports `{ok: false, message: "This vault is not inside a git
+repository."}`; a failing `git add` reports git's message. An empty path
+list is `{ok: true}`.
+
+### `reviewNumstat()`
+
+Line counts are `git diff HEAD --numstat` over the tracked paths and a
+`--no-index` numstat against the null device for each untracked one, so an
+untracked file counts as all additions. On an unborn branch (no `HEAD`)
+the tracked half is skipped. `dirty` lists, vault-relative, the requested
+paths that have any change; binary changes count as dirty with 0/0 lines.
+
+`git ls-files --others --exclude-standard` is the one authority on
+"untracked and not ignored", and it governs both halves: an **ignored**
+path is never reported dirty, so a caller that feeds `dirty` back into
+`stagePaths()` never hands `git add` an ignored path (which `git add`
+refuses).
+
+The asymmetry with `stagePaths()` is deliberate: dropping a path outside
+the repository is the right disposition for a *read* that reports dirt,
+and the wrong one for a *write* acting on a set the caller named.
+
+## Refresh channels
+
+Vault events (`vault.on("modify" | "create" | "delete" | "rename")`)
+only fire for files **Obsidian indexes**. A change to `.obsidian/**`
+therefore reaches the pane through the git-dir `fs.watch` or the
+window-focus / visibilitychange backstop, never through `vault.on`. All
+of them feed one debounced scheduler (`RefreshScheduler`, `watcher.ts`).
+
+Every write — stage, unstage, reset, remove, commit, push — runs one at a
+time through a serial queue, and is never optimistic: after it finishes
+the pane re-reads git and re-renders the truth.
+
+## What the plugin stores
+
+Nothing of its own beyond pane layout. It has no settings and writes no
+`data.json`. The two rail widths and whether the commit list is open are
+kept in `localStorage`, keyed by vault name (desktop `localStorage` is
+shared by every vault). Everything else is read from git on each refresh.
+
+## Boundaries
+
+**Four files import from `obsidian`** — `main.ts`, `view.ts`,
+`confirm.ts` and `host.ts` — for different reasons:
+
+- `main.ts` is the composition root (`Plugin` lifecycle,
+  `FileSystemAdapter`, `WorkspaceLeaf`) and the public runtime API.
+- `view.ts` is the only file that touches the vault, workspace, or file
+  manager **to act on user data** — the constraint that actually matters
+  for write safety.
+- `confirm.ts` subclasses `Modal` for the destructive-action dialog.
+- `host.ts` imports `App` as a **type only**, so it contributes no
+  runtime dependency.
+
+`runner.ts` is the only file that runs git. Decidable logic lives as pure
+functions in `menu.ts`, `groups.ts`, `review.ts`, `status.ts` and
+`write.ts`, and is table-tested without mocking the shell. The tests
+replace `obsidian` with a stub (`tests/mocks/obsidian.ts`); view behavior
+beyond that is covered by manual testing.
+
+Git is spawned via `execFile` with an argv array, never a shell, and
+paths ride behind `--` (built in `commands.ts`) — no quoting or injection
+surface.
