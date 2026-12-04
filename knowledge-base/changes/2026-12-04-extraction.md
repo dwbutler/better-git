@@ -20,6 +20,10 @@ after it, oldest first:
 5. Add a lint script (type-check only)
 6. Add AGENTS.md and CLAUDE.md
 7. Add the knowledge base: system doc, extraction decision, this note
+8. Fix stale build-config comments; rename the build-stamp define
+9. Rewrite the README as a standalone entrypoint
+10. Neutral heading for the shared stylesheet base
+11. Complete the extraction change note's commit list
 
 ## How it was tested
 
