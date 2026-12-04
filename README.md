@@ -1,51 +1,88 @@
 # Better Git
 
 See your vault's git changes as they happen. Stage, diff by word, commit, push,
-and browse history from a side pane.
+and browse history from a dedicated pane.
 
-An [Obsidian](https://obsidian.md) plugin. It works on its own: install it,
-enable it, and it reads and writes ordinary Markdown notes in your vault. No
-account, no server, no other plugin required.
+An [Obsidian](https://obsidian.md) plugin. Open it from the ribbon's git-branch
+icon or the **Open Git** command. It shows the repository that contains your
+vault — the vault itself, or a larger repository the vault sits inside:
+
+- uncommitted changes as a folder tree, staged and unstaged, refreshing live
+  as files change;
+- diffs that mark the changed words inside a paragraph, not just the line;
+- a commit box, and a Push button for a branch with an upstream;
+- commit history with each commit's files and diffs inline;
+- per-file Open, Reset and Remove. Reset and Remove ask first, and Remove
+  sends the file to the trash (Obsidian's for files the vault indexes, the
+  system's otherwise), never deletes it outright.
 
 ## Install
 
-**From Obsidian.** Settings → Community plugins → Browse → search for
-"Better Git" → Install → Enable.
+**From Obsidian**, once the plugin is listed in the community directory:
+Settings → Community plugins → Browse → search for "Better Git" → Install →
+Enable.
+
+**With BRAT**, until then: install the
+[BRAT](https://github.com/TfTHacker/obsidian42-brat) plugin, choose "Add beta
+plugin", and enter `dwbutler/better-git`.
 
 **Manually.** Download `main.js`, `manifest.json`, and `styles.css` from the
 [latest release](../../releases/latest), put them in
-`<your vault>/.obsidian/plugins/better-git/`, then reload Obsidian and
-enable the plugin under Settings → Community plugins.
+`<your vault>/.obsidian/plugins/better-git/`, then reload Obsidian and enable
+the plugin under Settings → Community plugins.
+
+## Requirements
+
+- **Desktop only.** The plugin runs the `git` program, which mobile Obsidian
+  cannot do.
+- **`git` on your `PATH`**, and a vault inside a git repository. Without
+  either, the pane says so.
+- Push uses the credentials your own `git push` would use. The plugin never
+  prompts for or stores credentials; if a push needs you to log in, do that
+  once in a terminal.
 
 ## Your data
 
-Everything this plugin reads and writes is plain Markdown in your vault.
-There is no database and no hidden state beyond the plugin's own settings file
-(`data.json`), which holds your preferences. Uninstall the plugin and your
-notes are still ordinary notes, readable in any editor.
+Better Git has no settings and keeps no data of its own: git is the source of
+truth, and the pane re-reads it on every refresh. The only thing it remembers
+is the pane's layout (column widths, whether the commit list is open), in
+Obsidian's local storage.
 
-## Building from source
+## For scripts
+
+The plugin exposes a small runtime API, usable from other plugins or from
+`obsidian eval`. Paths are vault-relative.
+
+```js
+const git = app.plugins.plugins["better-git"];
+git.setPendingCommitMessage("Update notes"); // fills the commit box unless you have typed in it
+await git.stagePaths(["Notes/example.md"]); // → { ok, message }
+await git.reviewNumstat(["Notes/example.md"]); // → { additions, deletions, dirty } or null
+```
+
+The command `better-git:open-git` opens the pane, and the workspace event
+`better-git:commit` fires after each successful commit. These names are
+stable; see [`knowledge-base/system/better-git.md`](knowledge-base/system/better-git.md)
+for the exact semantics.
+
+## Development
 
 ```sh
 npm ci
+npm test          # Vitest; some suites run the real git binary
+npm run lint      # type-check
 npm run build     # writes main.js and styles.css
-npm test
+npm run deploy -- /absolute/path/to/vault   # build, then copy into that vault
 ```
 
-Requires Node 20 or newer. `npm run build` type-checks with `tsc`, then bundles
-`src/main.ts` with esbuild. The released `main.js` is produced by exactly this
-command.
-
-`npm test` runs Vitest, which declares `^20 || ^22 || >=24` — so an
+Requires Node 20 or newer. Vitest declares `^20 || ^22 || >=24`, so an
 odd-numbered, non-LTS Node (21, 23) will refuse to run the tests even though
-the build itself is happy on it. Any current LTS release works.
+the build works on it. Any current LTS release works.
 
-## One of a family
-
-Better Git is one of a family of small, independent Obsidian plugins built
-around the same idea — that your planning data should stay plain Markdown you
-own. It is designed to be useful entirely on its own.
+`styles.css` is generated from `styles/` by the build and committed; edit the
+files under `styles/`, not `styles.css`. Contributor and agent notes are in
+[`AGENTS.md`](AGENTS.md).
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT © 2026 David Butler. See [LICENSE](LICENSE).
