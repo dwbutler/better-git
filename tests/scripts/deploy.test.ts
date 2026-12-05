@@ -136,6 +136,21 @@ describe("deploy.sh refusals", { timeout: SCRIPT_TIMEOUT_MS }, () => {
     expect(readFileSync(outside, "utf8")).toBe("do not overwrite\n");
   });
 
+  it("refuses when an asset path is a directory, before copying any asset", () => {
+    // `cp` into an existing directory succeeds by creating main.js/main.js;
+    // a nested symlink there would redirect the write outside the plugin.
+    mkdirSync(join(pluginDir(), "styles.css"), { recursive: true });
+    writeFileSync(join(pluginDir(), "main.js"), "old\n");
+
+    const run = deploy(vault);
+
+    expect(run.status).not.toBe(0);
+    expect(run.stderr).toContain("styles.css exists and is not a regular file");
+    expect(run.stdout).not.toContain("copied");
+    expect(readFileSync(join(pluginDir(), "main.js"), "utf8")).toBe("old\n");
+    expect(readdirSync(join(pluginDir(), "styles.css"))).toEqual([]);
+  });
+
   it("refuses when a build output is missing, before creating anything", () => {
     rmSync(join(repo, "main.js"));
     const run = deploy(vault);

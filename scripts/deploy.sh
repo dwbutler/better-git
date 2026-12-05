@@ -17,9 +17,12 @@ set -euo pipefail
 #   - <vault>/.obsidian is not a directory (not an Obsidian vault);
 #   - <vault>/.obsidian/plugins/better-git exists and is a symlink, or is
 #     not a directory;
-#   - one of the three files already in that directory is a symlink.
+#   - one of the three files already in that directory is a symlink, or
+#     exists and is not a regular file.
 # A symlinked plugin directory or asset points somewhere else on disk, and a
-# copy "into" it would overwrite whatever it points at. Remove the link
+# copy "into" it would overwrite whatever it points at. An asset path that is
+# a directory would make `cp` succeed by copying INTO it (main.js/main.js),
+# leaving a plugin Obsidian cannot load. Remove the link or directory
 # yourself, then deploy again.
 #
 # Obsidian does not reload a running plugin when its files change. After a
@@ -82,6 +85,11 @@ for asset in "${assets[@]}"; do
     die "$target/$asset is a symlink (to $(readlink "$target/$asset")).
 Copying over it would write wherever it points. Remove the link, then deploy
 again."
+  fi
+  if [[ -e "$target/$asset" && ! -f "$target/$asset" ]]; then
+    die "$target/$asset exists and is not a regular file.
+Copying would put the file inside it rather than replace it. Remove it, then
+deploy again."
   fi
 done
 
