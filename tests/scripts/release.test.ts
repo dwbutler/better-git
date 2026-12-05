@@ -313,7 +313,7 @@ describe("the tag and the release target ONE repository", { timeout: SCRIPT_TIME
     expect(run.status, run.stderr).toBe(0);
     expect(run.stdout).toContain("push origin refs/tags/1.2.3");
     expect(run.stdout).not.toContain("push aaa");
-    expect(run.stdout).toContain("--repo right-owner/right-repo");
+    expect(run.stdout).toContain("--repo github.com/right-owner/right-repo");
     expect(run.stdout).not.toContain("wrong-owner/wrong-repo");
     expect(tags()).toEqual([]);
   });
@@ -325,7 +325,7 @@ describe("the tag and the release target ONE repository", { timeout: SCRIPT_TIME
 
     expect(run.status, run.stderr).toBe(0);
     expect(run.stdout.match(/push (\S+) refs\/tags\//)?.[1]).toBe("origin");
-    expect(run.stdout.match(/--repo (\S+)/)?.[1]).toBe("dwbutler/better-git");
+    expect(run.stdout.match(/--repo (\S+)/)?.[1]).toBe("github.com/dwbutler/better-git");
     expect(tags()).toEqual([]);
   });
 
@@ -336,7 +336,7 @@ describe("the tag and the release target ONE repository", { timeout: SCRIPT_TIME
 
     expect(run.status, run.stderr).toBe(0);
     expect(run.stdout).toContain("push upstream refs/tags/1.2.3");
-    expect(run.stdout).toContain("--repo solo-owner/solo-repo");
+    expect(run.stdout).toContain("--repo github.com/solo-owner/solo-repo");
   });
 
   it("refuses several remotes with no `origin` rather than guessing", () => {
@@ -375,7 +375,7 @@ describe("the tag and the release target ONE repository", { timeout: SCRIPT_TIME
     const run = release();
 
     expect(run.status, run.stderr).toBe(0);
-    expect(run.stdout).toContain("--repo fork-owner/proj");
+    expect(run.stdout).toContain("--repo github.com/fork-owner/proj");
     expect(run.stdout).not.toContain("upstream-owner");
   });
 
@@ -402,14 +402,26 @@ describe("the tag and the release target ONE repository", { timeout: SCRIPT_TIME
     expect(run.stdout.match(/--repo (\S+)/)?.[1]).toBe("ghe.example.com/some-owner/proj");
   });
 
-  it("leaves github.com unqualified", () => {
+  it("qualifies github.com too, so GH_HOST cannot redirect the release", () => {
+    // `gh --repo owner/name` resolves against GH_HOST when it is set, while
+    // `git push` still sends the tag to github.com. Only an explicit host
+    // keeps the two on the same repository.
     addRemote("origin", "git@github.com:some-owner/some-plugin.git");
 
-    const run = release();
+    const run = release({ env: { GH_HOST: "ghe.example.com" } });
 
     expect(run.status, run.stderr).toBe(0);
-    expect(run.stdout).toContain("--repo some-owner/some-plugin");
-    expect(run.stdout).not.toContain("--repo github.com/");
+    expect(run.stdout.match(/--repo (\S+)/)?.[1]).toBe("github.com/some-owner/some-plugin");
+    expect(run.stdout).not.toContain("ghe.example.com");
+  });
+
+  it("names an ssh.github.com remote as github.com", () => {
+    addRemote("origin", "ssh://git@ssh.github.com:443/some-owner/some-plugin.git");
+
+    const run = release({ env: { GH_HOST: "ghe.example.com" } });
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout.match(/--repo (\S+)/)?.[1]).toBe("github.com/some-owner/some-plugin");
   });
 });
 

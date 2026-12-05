@@ -323,9 +323,11 @@ url."
 
   remote_url="${push_urls[0]}"
 
-  # host + owner/name. The host is kept: `gh --repo owner/name` resolves
-  # against gh's own default host, so a non-github.com remote must be named
-  # as HOST/OWNER/NAME or the tag and the release land on different hosts.
+  # host + owner/name. The host is always kept: `gh --repo owner/name`
+  # resolves against gh's own default host, which `GH_HOST` (or a lone
+  # Enterprise login) can make something other than github.com, so the repo
+  # is always named as HOST/OWNER/NAME or the tag and the release can land on
+  # different hosts. `ssh.github.com` (SSH over port 443) is github.com.
   parsed="$(node -e '
     const url = process.argv[1];
     const m =
@@ -339,8 +341,7 @@ url."
   ' "$remote_url")" || die "could not read a host and owner/name out of the \`$remote\` remote:
   $remote_url
 The release must be created against the same repository the tag is pushed
-to, and \`gh --repo\` needs it as owner/name (with the host when it is not
-github.com)."
+to, and \`gh --repo\` needs it as host/owner/name."
 
   remote_host="${parsed%%$'\n'*}"
   release_repo="${parsed#*$'\n'}"
@@ -348,9 +349,10 @@ github.com)."
   [[ -n "$release_repo" && -n "$remote_host" ]] ||
     die "the \`$remote\` remote ($remote_url) produced an empty host or owner/name."
 
-  if [[ "$remote_host" != "github.com" && "$remote_host" != "ssh.github.com" ]]; then
-    release_repo="$remote_host/$release_repo"
+  if [[ "$remote_host" == "ssh.github.com" ]]; then
+    remote_host="github.com"
   fi
+  release_repo="$remote_host/$release_repo"
 fi
 
 # --- the assets that are committed source must exist ------------------------
