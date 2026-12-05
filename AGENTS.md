@@ -2,7 +2,7 @@
 
 Better Git is an Obsidian community plugin: a live git change pane for the
 repository that contains the vault. Stage, diff by word, commit, push, and
-browse history from a side pane. Desktop only (it spawns the system `git`
+browse history from a dedicated pane. Desktop only (it spawns the system `git`
 binary).
 
 This repo is small on purpose. Its process is deliberately light: this file, a
