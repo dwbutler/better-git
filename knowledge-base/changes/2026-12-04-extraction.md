@@ -24,12 +24,14 @@ after it, oldest first:
 9. Rewrite the README as a standalone entrypoint
 10. Neutral heading for the shared stylesheet base
 11. Complete the extraction change note's commit list
+12. Release: always name the host in gh --repo
+13. Deploy: refuse an asset destination that is not a regular file
 
 ## How it was tested
 
 After each commit: `npm test`, `npm run lint`, `npm run build`.
 
-- `npm test`: 19 test files, 625 tests, all passing (Vitest, Node 24).
+- `npm test`: 19 test files, 627 tests, all passing (Vitest, Node 24).
   Several suites run the real `git` binary against temporary repositories;
   the deploy and release scripts are tested against temporary directories
   (`tests/scripts/`).
@@ -42,5 +44,17 @@ here.
 
 ## Review
 
-<!-- To be filled by the independent review: findings, and what was done
-about each. -->
+Reviewer: codex (`codex exec review`), reading `git diff 50f9d83..HEAD`
+(everything after the seed commit) and this note.
+
+- **Scope:** no findings.
+- **Correctness:** the two script defects below; no findings in `src/` or
+  the directory metadata.
+- **Tests:** renamed tests keep their meaning; the release mutations and
+  these two edge cases lacked coverage.
+- **Docs:** no findings.
+
+| # | Finding | Severity | What was done | Commit |
+|---|---|---|---|---|
+| 1 | `scripts/release.sh`: a github.com remote left `gh --repo` as `owner/name`, which `gh` resolves against `GH_HOST` when set, so the release could target an Enterprise host while the tag went to github.com | major | Fixed: `--repo` is always `HOST/OWNER/NAME`, with `ssh.github.com` normalized to `github.com`. The test asserting github.com stays unqualified was replaced by one with `GH_HOST` set, plus one for an `ssh.github.com` remote | `bcde430` |
+| 2 | `scripts/deploy.sh`: an asset destination that is a directory passed the symlink check, and `cp` "succeeded" by copying into it (`main.js/main.js`) | major | Fixed: any existing asset destination that is not a regular file is refused before anything is copied. Test: a directory at `styles.css` is refused and `main.js` is left untouched | `047f8a3` |
