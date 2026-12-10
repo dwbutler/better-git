@@ -565,7 +565,7 @@ function pushPathspec(paths: string[], change: FileChange): void {
  *
  * `previewTargets` special-cases the root to match, and the two MUST
  * agree — the preview is the only confirmation a stage/unstage gets.
- * `tests/git/groups.test.ts` asserts that agreement directly rather than
+ * `tests/groups.test.ts` asserts that agreement directly rather than
  * checking each in isolation, which would not catch them drifting apart.
  *
  * `zoneFolderPaths` — the tests' independent differential oracle — moves

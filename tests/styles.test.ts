@@ -13,9 +13,8 @@
  * code review, after an earlier review had missed it.
  *
  * No CSS executes in this suite (`environment: "node"`), so this reads
- * the stylesheet as text and checks the RULE PAIRING, the same way
- * `tests/boundary/icon-buttons.test.ts` checks a class list rather than
- * a pixel. What it cannot see: whether the pairing actually produces
+ * the stylesheet as text and checks the RULE PAIRING rather than a
+ * pixel. What it cannot see: whether the pairing actually produces
  * the intended layout — that is `open-button-layout.test.ts`, which
  * measures it in a real browser where one is available.
  */

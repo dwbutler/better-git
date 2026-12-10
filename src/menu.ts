@@ -606,7 +606,7 @@ export function occupancyVerdict(occupancy: FsOccupancy): CollisionVerdict {
  *   lacks: a case-only occupant, at the leaf or at an ANCESTOR. git's
  *   exact pathspec match returns nothing at all there, at the ancestors
  *   exactly as at the leaf, so removing this check fails a test
- *   (`tests/git/runner.test.ts`, *BOTH signals are load-bearing*).
+ *   (`tests/runner.test.ts`, *BOTH signals are load-bearing*).
  * - The GIT PROBE is kept for specificity, not for a blind spot in the
  *   other. `collidesWithProbe`'s directory-prefix rule states the
  *   directory-at-the-leaf case explicitly, where a single `lstat` of
