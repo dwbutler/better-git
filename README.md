@@ -3,6 +3,11 @@
 See your vault's git changes as they happen. Stage, diff by word, commit, push,
 and browse history from a dedicated pane.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dwbutler/better-git/main/docs/screenshots/changes-dark.png">
+  <img alt="The Better Git pane: staged and unstaged changes as a folder tree, a commit box, and a diff that highlights the changed words inside a paragraph" src="https://raw.githubusercontent.com/dwbutler/better-git/main/docs/screenshots/changes-light.png">
+</picture>
+
 An [Obsidian](https://obsidian.md) plugin. Open it from the ribbon's git-branch
 icon or the **Open Git** command. It shows the repository that contains your
 vault — the vault itself, or a larger repository the vault sits inside:
@@ -15,6 +20,11 @@ vault — the vault itself, or a larger repository the vault sits inside:
 - per-file Open, Reset and Remove. Reset and Remove ask first, and Remove
   sends the file to the trash (Obsidian's for files the vault indexes, the
   system's otherwise), never deletes it outright.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dwbutler/better-git/main/docs/screenshots/history-dark.png">
+  <img alt="Commit history: each commit's files, and a word-level diff of the selected file" src="https://raw.githubusercontent.com/dwbutler/better-git/main/docs/screenshots/history-light.png">
+</picture>
 
 ## Install
 
