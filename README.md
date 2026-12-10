@@ -72,7 +72,7 @@ await git.reviewNumstat(["Notes/example.md"]); // → { additions, deletions, di
 
 The command `better-git:open-git` opens the pane, and the workspace event
 `better-git:commit` fires after each successful commit. These names are
-stable; see [`knowledge-base/system/better-git.md`](knowledge-base/system/better-git.md)
+stable; see [How Better Git works](docs/architecture.md#public-runtime-api)
 for the exact semantics.
 
 ## Development
@@ -90,8 +90,9 @@ odd-numbered, non-LTS Node (21, 23) will refuse to run the tests even though
 the build works on it. Any current LTS release works.
 
 `styles.css` is generated from `styles/` by the build and committed; edit the
-files under `styles/`, not `styles.css`. Contributor and agent notes are in
-[`AGENTS.md`](AGENTS.md).
+files under `styles/`, not `styles.css`. How the pane works and why is in
+[`docs/architecture.md`](docs/architecture.md); contributor and agent notes
+are in [`AGENTS.md`](AGENTS.md).
 
 ## License
 

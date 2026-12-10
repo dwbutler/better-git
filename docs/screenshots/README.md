@@ -1,24 +1,23 @@
 # README screenshots
 
-**Asked (owner, 2026-12-09):** "It needs some screenshots so people can see
-how cool it is," before the repo goes public.
+The screenshots in the project README: `changes-{light,dark}.png` (the
+uncommitted-changes view with a word-level diff) and
+`history-{light,dark}.png` (the commit list, a commit's files, and a
+word-level diff).
 
-## What changed
+**Size.** Each is a 960-pixel-wide window captured at 2× (changes
+1920×1080, history 1920×1360). GitHub's README column is about 830–880
+pixels wide, so a wider capture is scaled down until the diff text is
+unreadable.
 
-- `docs/screenshots/`: `changes-{light,dark}.png` (the uncommitted-changes
-  view with a word-level diff) and `history-{light,dark}.png` (the commit
-  list, a commit's files, and a word-level diff). They are a 960-pixel-wide
-  window captured at 2× (changes 1920×1080, history 1920×1360): GitHub's
-  README column is about 830–880 pixels, so a wider capture is scaled down
-  until the diff text is unreadable. The first attempt (1500 wide) was.
-- `README.md` shows them with `<picture>`, so GitHub serves the dark pair to
-  readers in dark mode. The image URLs are absolute
-  (`raw.githubusercontent.com/dwbutler/better-git/main/...`), so they also
-  resolve where the README is rendered outside GitHub, such as the
-  community-plugin browser. They resolve only once the repo is public and
-  the images are on `main`.
+**How the README shows them.** With `<picture>`, so GitHub serves the dark
+pair to readers in dark mode, and with absolute
+`raw.githubusercontent.com/dwbutler/better-git/main/...` URLs, so they also
+resolve where the README is rendered outside GitHub, such as Obsidian's
+community-plugin browser. A new image therefore shows up only once it is on
+`main`.
 
-## How they were made, to retake them
+## Retaking them
 
 **Never screenshot a real vault**: file names, note text and commit messages
 are private. The screenshots use an invented demo vault:
@@ -56,15 +55,3 @@ are private. The screenshots use an invented demo vault:
    `obsidian dev:screenshot`: that one captures at 1×, and when the window is
    behind another one it returns a stale frame.
    Dark/light: `app.changeTheme("obsidian")` / `app.changeTheme("moonstone")`.
-
-## Review
-
-Codex (`codex exec review`, `git diff main...HEAD`): markup, URLs, alt text,
-images present and showing only demo content, README accuracy: no findings.
-One minor: the retake procedure never created `.obsidian/`, which the deploy
-requires. Fixed in step 3.
-
-## Testing
-
-Docs and images only; no code changed. `npm test` (627), `npm run lint` and
-`npm run build` pass.

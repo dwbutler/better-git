@@ -5,14 +5,13 @@ repository that contains the vault. Stage, diff by word, commit, push, and
 browse history from a dedicated pane. Desktop only (it spawns the system `git`
 binary).
 
-This repo is small on purpose. Its process is deliberately light: this file, a
-short `knowledge-base/`, and one independent review per change.
+This repo is small on purpose. Its process is deliberately light: this file,
+the docs in `docs/`, and one independent review per change.
 
 ## Read first
 
 1. `README.md`
-2. `knowledge-base/README.md`
-3. `knowledge-base/system/better-git.md` — how the pane behaves and why
+2. `docs/architecture.md` — how the pane behaves and why
 
 ## Commands
 
@@ -46,19 +45,18 @@ owner; read the header of `scripts/release.sh` before running it for real.
 
 ## How a change is made
 
-1. **Write it down first if it's not trivial.** Add a dated note under
-   `knowledge-base/changes/` (`YYYY-MM-DD-<slug>.md`): what was asked, the
-   plan, decisions the owner made, and how it was tested. One file per change.
-2. **Work on a branch**, not `main`.
+1. **Work on a branch**, not `main`.
+2. **Update the docs in the same branch.** `docs/architecture.md` when
+   behavior changes (it describes what is shipped, nothing proposed);
+   `README.md` when something a user sees changes.
 3. **Green before review:** `npm test`, `npm run lint`, `npm run build`.
 4. **One independent review.** A reviewer that did not write the code reads
-   the branch diff (`git diff main...HEAD`) and the change note, and checks
-   scope, correctness, tests, and docs. Give it paths, never your account of
-   what you did. Record its findings and what you did about each in the change
-   note.
-5. **Update `knowledge-base/system/`** in the same branch when behavior
-   changes. It describes what is shipped, nothing proposed.
-6. **The owner accepts.** Merge to `main` only with his OK.
+   the branch diff (`git diff main...HEAD`) and checks scope, correctness,
+   tests, and docs. Give it the paths and what was asked, never your account
+   of what you did.
+5. **The owner accepts.** Merge to `main` only with his OK. The commit that
+   lands the change on `main` says what was asked, how it was tested, and the
+   review's findings with what was done about each.
 
 Commit at each coherent checkpoint. Never disable commit signing.
 
@@ -106,7 +104,7 @@ directions.
 ## History
 
 This code was extracted on 2026-12-04 from a private monorepo and started
-with a fresh history
-(`knowledge-base/decisions/2026-12-04-extracted-from-monorepo.md`). Comments
-that cite `CR-YYYY-MM-DD-…` ids refer to that repo's change records, which
-are not public; the comment itself carries the reasoning that matters.
+with a fresh history: the first commit is the code as it stood then.
+Comments that cite `CR-YYYY-MM-DD-…` ids refer to that repo's change
+records, which are not public; the comment itself carries the reasoning that
+matters.

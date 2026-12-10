@@ -210,9 +210,7 @@ export function isStagedDeletion(change: FileChange): boolean {
  *
  * That gap predates this CR and sits outside its diff, so widening this
  * predicate to cover it would change a shipped write path nothing in
- * this CR reviewed. It is recorded in
- * `knowledge-base/roadmap/git-pane.md` (*The UNSTAGED-deletion reset has
- * the same parent-clobber*) as the work that closes it, and
+ * this CR reviewed. It is a known gap, not yet fixed, and
  * `restoreTouchedPaths` and `collidesWithProbe` are shaped so the same
  * ancestor check can be reused there without re-deriving it. Read a
  * `false` from this function as "not my mechanism", never as "checked
@@ -447,8 +445,8 @@ export interface ConfirmCopy {
  * (or at an ancestor of it) between the execution-time check and the
  * restore process actually starting is overwritten, not cancelled.
  * That residual is accepted and documented
- * (`knowledge-base/system/git.md`, *The check that decides runs at
- * EXECUTION time, and fails closed*).
+ * (`docs/architecture.md`, *The check that decides runs at EXECUTION
+ * time, and fails closed*).
  *
  * THE RULE THOSE TWO ROUNDS ESTABLISHED: any sentence here that
  * GUARANTEES a result is false inside a race the code admits it has.

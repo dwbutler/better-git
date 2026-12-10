@@ -1,9 +1,12 @@
-# Better Git (`better-git`)
+# How Better Git works
 
-Current shipped behavior. A live Sourcetree-style change pane over the
-git repository that contains the vault: a hierarchical tree of uncommitted
-changes, a commit bar, commit history with inline per-file diffs, and
-per-row actions.
+For contributors: how the pane behaves and why, as shipped. If this page
+and the code disagree, the code wins and the page is a bug. A change that
+alters behavior updates this page in the same branch.
+
+Better Git is a live change pane over the git repository that contains
+the vault: a hierarchical tree of uncommitted changes, a commit bar,
+commit history with inline per-file diffs, and per-row actions.
 
 The pane's view type is `better-git`. It opens from the ribbon icon or the
 command **Open Git** (`better-git:open-git`), which reveals the existing

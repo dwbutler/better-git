@@ -2488,8 +2488,8 @@ export class GitView extends ItemView {
    * So the honest statement of the pair is: the walk is load-bearing for
    * correctness, the probe for specificity and for an explicit rule, and
    * combining them fail-closed is cheaper than arguing either away.
-   * `knowledge-base/system/git.md`, *Two signals: git and the
-   * filesystem*, states this correctly and is the reference.
+   * `docs/architecture.md`, *Two signals: git and the filesystem*,
+   * states this correctly and is the reference.
    *
    * If EITHER is inconclusive the result is `"unknown"` and
    * the caller refuses — an undetermined answer on the one command in
