@@ -148,7 +148,7 @@ describe("git argv builders", () => {
   });
 });
 
-describe("review seam builders (CR-2026-08-03-session-review-autocommit)", () => {
+describe("review seam builders", () => {
   it("numstat over tracked paths: HEAD, no renames, -z, paths behind --", async () => {
     const { numstatHeadArgs } = await import(
       "../src/commands"
@@ -209,7 +209,7 @@ describe("review seam builders (CR-2026-08-03-session-review-autocommit)", () =>
   });
 });
 
-describe("commitArgs (git-commit-push CR)", () => {
+describe("commitArgs", () => {
   it("passes the message as one argv element after -m", async () => {
     const { commitArgs } = await import("../src/commands");
     expect(commitArgs("docs: bring architecture current")).toEqual([
@@ -228,14 +228,14 @@ describe("commitArgs (git-commit-push CR)", () => {
   });
 });
 
-describe("pushArgs (git-commit-push CR)", () => {
+describe("pushArgs", () => {
   it("is the bare push — no remote, refspec, set-upstream, or force", async () => {
     const { pushArgs } = await import("../src/commands");
     expect(pushArgs()).toEqual(["push"]);
   });
 });
 
-describe("resetArgs (git-row-open-delete-icons CR)", () => {
+describe("resetArgs", () => {
   it("restores from the INDEX with the -- separator", async () => {
     const { resetArgs } = await import("../src/commands");
     expect(resetArgs("notes/a.md")).toEqual(["checkout", "--", "notes/a.md"]);
@@ -248,14 +248,13 @@ describe("resetArgs (git-row-open-delete-icons CR)", () => {
   });
 
   it("is UNCHANGED by the staged-deletion reset — still never touches the index", async () => {
-    // The regression guard CR-2026-09-16-git-pane-sweep-and-staged-reset's
-    // test plan names. That CR narrowed the IMPLEMENTATION rule to "reset
-    // never touches the index EXCEPT on a staged deletion", and the whole
-    // force of "except" is that this builder — the one every other row
-    // kind's reset uses — did not move. `checkout` restores from the
-    // index and names it nowhere in argv; `--staged` appearing here would
-    // turn a staged-only modification's reset from a no-op into a
-    // surprise unstage (request acceptance item 3).
+    // The regression guard for the staged-deletion reset, which narrowed
+    // the IMPLEMENTATION rule to "reset never touches the index EXCEPT
+    // on a staged deletion", and the whole force of "except" is that
+    // this builder — the one every other row kind's reset uses — did not
+    // move. `checkout` restores from the index and names it nowhere in
+    // argv; `--staged` appearing here would turn a staged-only
+    // modification's reset from a no-op into a surprise unstage.
     const { resetArgs } = await import("../src/commands");
     const argv = resetArgs("notes/a.md");
     expect(argv).toEqual(["checkout", "--", "notes/a.md"]);
@@ -265,9 +264,9 @@ describe("resetArgs (git-row-open-delete-icons CR)", () => {
   });
 });
 
-describe("restoreStagedDeletionArgs (CR-2026-09-16, DP1 mechanism A)", () => {
+describe("restoreStagedDeletionArgs", () => {
   it("restores index and worktree from HEAD in ONE command, -- before the path", async () => {
-    // DP1 chose the atomic form over `restore --staged` then
+    // The atomic form, chosen over `restore --staged` then
     // `checkout --`: the two-step can fail between its halves and leave
     // the deletion unstaged with the file still gone. Verified against
     // real git 2.54.0 on 2026-09-16 to leave `git status` empty.
@@ -366,9 +365,9 @@ describe("history detail argv builders (git-commit-history)", () => {
 });
 
 /**
- * The staged-deletion collision probe (review round 2). The shape of
- * this argv IS the fix: get it wrong and a file the user never gave git
- * is destroyed with no copy anywhere.
+ * The staged-deletion collision probe. The shape of this argv IS the
+ * fix: get it wrong and a file the user never gave git is destroyed with
+ * no copy anywhere.
  */
 describe("worktreeCollisionProbeArgs", () => {
   it("builds the probe with the path behind --", async () => {
@@ -385,7 +384,7 @@ describe("worktreeCollisionProbeArgs", () => {
   });
 
   it("takes a LIST, so callers can pass every ancestor and batch rows", async () => {
-    // Round 5. The caller passes `restoreTouchedPaths(path)` at the
+    // The caller passes `restoreTouchedPaths(path)` at the
     // execution-time guard, and the union of every staged-deletion row's
     // touched paths at refresh time — one spawn instead of one per row.
     const { worktreeCollisionProbeArgs } = await import(
@@ -418,8 +417,9 @@ describe("worktreeCollisionProbeArgs", () => {
     // Here the question is "would the restore overwrite something", and
     // `git restore --source=HEAD --staged --worktree` overwrites an
     // IGNORED file exactly as happily as a listed one. Adding the flag
-    // re-opens the round-2 blocker — a data-loss bug — and every other
-    // assertion in this file would stay green, so it is pinned here.
+    // re-opens the ignored-recreation hole — a data-loss bug — and every
+    // other assertion in this file would stay green, so it is pinned
+    // here.
     const { worktreeCollisionProbeArgs } = await import(
       "../src/commands"
     );
@@ -438,9 +438,10 @@ describe("worktreeCollisionProbeArgs", () => {
 });
 
 /**
- * `statusArgs()` deliberately stays WITHOUT `--ignored` (review round 2).
- * The obvious fix for the blocker was to widen it and read the `!` rows;
- * it cannot work, and this pins the decision so nobody re-derives it.
+ * `statusArgs()` deliberately stays WITHOUT `--ignored`. The obvious fix
+ * for the ignored-recreation data loss was to widen it and read the `!`
+ * rows; it cannot work, and this pins the decision so nobody re-derives
+ * it.
  */
 describe("statusArgs and --ignored", () => {
   it("does not ask for ignored entries", () => {
@@ -450,7 +451,7 @@ describe("statusArgs and --ignored", () => {
     // naming no files, so it cannot answer "is `build/tracked.md`
     // occupied" at all. The per-path probe above answers it instead, and
     // nothing ignored ever reaches the pane. Measured against git 2.54.0;
-    // the collapse is asserted live in tests/git/runner.test.ts.
+    // the collapse is asserted live in tests/runner.test.ts.
     expect(statusArgs()).not.toContain("--ignored");
     expect(statusArgs().some((a) => a.startsWith("--ignored"))).toBe(false);
   });

@@ -3,11 +3,10 @@ import type { FileChange, GitStatus } from "./status";
 import { resetKind } from "./write";
 
 /**
- * Pure descriptors for the row context menu
- * (CR-2026-07-28-git-row-open-delete-icons, D5). The view turns these
- * into Obsidian `Menu` items; keeping the which-item-for-which-row
- * decision here — with no Obsidian import — is what makes the per-kind
- * table testable without mocking the shell.
+ * Pure descriptors for the row context menu. The view turns these into
+ * Obsidian `Menu` items; keeping the which-item-for-which-row decision
+ * here — with no Obsidian import — is what makes the per-kind table
+ * testable without mocking the shell.
  */
 export interface RowMenuItem {
   action: "open" | "reset" | "remove";
@@ -32,38 +31,36 @@ const REMOVE: RowMenuItem = {
 };
 
 /**
- * The items a row offers. Availability no longer consults the vault
- * (CR-2026-09-14-git-ops-outside-vault): a row `git status` reports is
- * actionable, full stop. The old rule dropped open, remove, and
- * reset-when-untracked whenever the path did not map into the vault —
- * D3's degradation floor — which silently disarmed the pane for
- * `.obsidian/**` the moment `show-hidden-files` was disabled, even
- * though those paths are ordinary repo dirt.
+ * The items a row offers. Availability no longer consults the vault: a
+ * row `git status` reports is actionable, full stop. The old rule dropped
+ * open, remove, and reset-when-untracked whenever the path did not map
+ * into the vault — a degradation floor for out-of-vault rows — which
+ * silently disarmed the pane for `.obsidian/**` the moment
+ * `show-hidden-files` was disabled, even though those paths are ordinary
+ * repo dirt.
  *
  * `vaultRelativePath()` still decides something, just not this: it is
  * now the MECHANISM switch inside the view (Obsidian APIs when the file
- * is indexed, Electron `shell` when it is not — DP2/DP3), and the
+ * is indexed, Electron `shell` when it is not), and the
  * mechanism choice is invisible here because it does not change which
  * items exist. Hence no boolean parameter: there is nothing left for a
  * caller to say. This plugin is `isDesktopOnly`, so Electron is always
  * present and there is no mobile branch that could make an item
  * unavailable.
  *
- * Kind/area decisions (CR-2026-07-28-git-row-open-delete-icons, D5) are
- * UNCHANGED — they were never about the vault:
+ * The kind/area rules are UNCHANGED — they were never about the vault:
  * - conflicted: open only. Mid-merge is the worst moment for a one-click
  *   discard; resolving the conflict is the only safe path through.
  * - deleted, unstaged: reset only — nothing to open, nothing left to
  *   remove. `checkout --` restores the file from the index.
  * - deleted, staged: reset only, for the same reason and with the same
  *   meaning — nothing to open, nothing left to remove, and Reset
- *   undeletes (CR-2026-09-16-git-pane-sweep-and-staged-reset, DP1).
- *   This row USED to offer nothing, because `checkout -- <path>` matches
- *   no pathspec once the index has dropped the file and restoring it
- *   requires touching the index. That reasoning was right about the
- *   mechanism and wrong about the menu: the working path was
- *   Unstage → Reset, and nothing in the UI said so, so an empty menu
- *   read as a defect to the owner who wrote the rule. The view now runs
+ *   undeletes. This row USED to offer nothing, because
+ *   `checkout -- <path>` matches no pathspec once the index has dropped
+ *   the file and restoring it requires touching the index. That
+ *   reasoning was right about the mechanism and wrong about the menu:
+ *   the working path was Unstage → Reset, and nothing in the UI said
+ *   so, so an empty menu read as a defect. The view now runs
  *   `restoreStagedDeletionArgs` for this one cell — the narrowed rule is
  *   "reset never touches the index EXCEPT here" and lives on that
  *   builder. Reset's USER-FACING meaning is untouched: it already meant
@@ -77,22 +74,21 @@ export function rowMenuItems(
 ): RowMenuItem[] {
   if (change.kind === "conflicted") return [OPEN];
   if (change.kind === "deleted") {
-    // The COLLIDED staged deletion offers nothing (review round 1
-    // blocker). Its only item would be a Reset that overwrites the
-    // recreated file with HEAD's content, unrecoverably — so the item is
-    // withheld rather than offered behind a modal that would have to
-    // talk the user out of the thing it just offered.
+    // The COLLIDED staged deletion offers nothing. Its only item would be
+    // a Reset that overwrites the recreated file with HEAD's content,
+    // unrecoverably — so the item is withheld rather than offered behind
+    // a modal that would have to talk the user out of the thing it just
+    // offered.
     //
-    // `recreatedPaths` is the SECOND source the collision is read from
-    // (review round 2): an ignored recreation emits no `?` row at all,
-    // so `status` alone cannot see it. Null means the view has no probe
-    // answer for this row yet, which leaves the `status` source in
-    // charge — the guard never loosens below round 1's behaviour.
+    // `recreatedPaths` is the SECOND source the collision is read from:
+    // an ignored recreation emits no `?` row at all, so `status` alone
+    // cannot see it. Null means the view has no probe answer for this row
+    // yet, which leaves the `status` source in charge — the guard never
+    // loosens below what that source alone catches.
     //
-    // This is the
-    // `showRowMenu` empty-list branch's first live caller since the
-    // staged deletion left it in this very CR; the branch was kept as a
-    // contract and is now load-bearing again.
+    // This is the `showRowMenu` empty-list branch's first live caller
+    // since the plain staged deletion stopped using it; the branch was
+    // kept as a contract and is now load-bearing again.
     if (stagedDeletionCollides(change, status, recreatedPaths)) return [];
     return [RESET];
   }
@@ -101,10 +97,9 @@ export function rowMenuItems(
 
 /**
  * The one row kind whose Reset restores through HEAD rather than the
- * index (CR-2026-09-16-git-pane-sweep-and-staged-reset, DP1). Named
- * once, here, and consulted by BOTH the confirm copy below and the
- * view's dispatch, so the modal's wording and the command that runs
- * cannot disagree about which case this is — and so neither grows a
+ * index. Named once, here, and consulted by BOTH the confirm copy below
+ * and the view's dispatch, so the modal's wording and the command that
+ * runs cannot disagree about which case this is — and so neither grows a
  * boolean parameter to carry a fact the `change` already states.
  *
  * It is also the one row kind with no file OF ITS OWN on disk, which is
@@ -120,9 +115,9 @@ export function isStagedDeletion(change: FileChange): boolean {
  * Has the staged-deletion's path been RECREATED in the working tree?
  *
  * This is the one case where `restoreStagedDeletionArgs` is destructive
- * and unrecoverably so (review round 1, blocker). `git rm a.txt` then
- * writing a new `a.txt` is an ordinary sequence — delete a file, then
- * start it again — and git reports it as TWO rows for one path:
+ * and unrecoverably so. `git rm a.txt` then writing a new `a.txt` is an
+ * ordinary sequence — delete a file, then start it again — and git
+ * reports it as TWO rows for one path:
  *
  *     D  a.txt      <- 1 D. ... a.txt   -> status.staged
  *     ?? a.txt      <- ? a.txt          -> status.untracked
@@ -131,8 +126,8 @@ export function isStagedDeletion(change: FileChange): boolean {
  * overwrites the untracked file with HEAD's content. The new content was
  * never committed, never staged, and goes to NO trash — vault or system
  * — so it is simply gone (measured against git 2.54.0, 2026-09-17).
- * That breaks CR-2026-07-28 D3's standing rule that a destructive action
- * stays recoverable, and it would do so while the modal said "Nothing is
+ * That breaks the pane's standing rule that a destructive action stays
+ * recoverable, and it would do so while the modal said "Nothing is
  * discarded."
  *
  * So the collision is detected and the action REFUSED rather than
@@ -142,7 +137,7 @@ export function isStagedDeletion(change: FileChange): boolean {
  * step themselves (move the new file aside, then Reset). The pane never
  * silently destroys; it explains and stops.
  *
- * TWO SOURCES, OR-ed, AND BOTH ARE NECESSARY (review round 2).
+ * TWO SOURCES, OR-ed, AND BOTH ARE NECESSARY.
  *
  * 1. **`status.untracked`** — the `?` row, free with the status the pane
  *    already reads. It covers the plain case above and nothing else.
@@ -151,35 +146,34 @@ export function isStagedDeletion(change: FileChange): boolean {
  *    `worktreeCollisionProbeArgs()` (`git ls-files --others`, no
  *    `--exclude-standard`), supplied by the view.
  *
- * Source 1 alone was the round-1 fix and it is **blind whenever the
- * recreated path is `.gitignore`d**, which is the round-2 blocker. git
- * emits the `1 D.` staged-deletion row and **no `?` row at all** for an
- * ignored path, so the guard saw nothing, the menu offered Reset, and
- * the file was overwritten (measured against git 2.54.0, 2026-09-17):
+ * Source 1 alone was the first version of this guard, and it is **blind
+ * whenever the recreated path is `.gitignore`d**. git emits the `1 D.`
+ * staged-deletion row and **no `?` row at all** for an ignored path, so
+ * the guard saw nothing, the menu offered Reset, and the file was
+ * overwritten (measured against git 2.54.0, 2026-09-17):
  *
  *     .gitignore:  .obsidian/*        # after the negation is dropped
  *     git rm --cached .obsidian/app.json
  *     echo PRECIOUS > .obsidian/app.json
  *     => 1 D. ... .obsidian/app.json  # and NO `?` row
  *
- * That is reachable on THIS repository's own `.gitignore` shape
- * (`.obsidian/*` plus negated exceptions), which is what made it a
- * blocker rather than a curiosity.
+ * That is reachable on an ordinary vault repository's `.gitignore`
+ * shape (`.obsidian/*` plus negated exceptions), which is what makes it
+ * a real hazard rather than a curiosity.
  *
  * Source 1 is nevertheless kept rather than replaced. It needs no git
  * call, so the plain case stays correct even when the probe has not run
  * yet or was never wired — the guard degrades toward REFUSING, never
- * toward restoring. (A probe that FAILED is handled at its source since
- * round 3: `probeStagedDeletions` puts that path into `recreatedPaths`
- * rather than dropping it, so "we could not tell" arrives here as a
+ * toward restoring. (A probe that FAILED is handled at its source:
+ * `probeStagedDeletions` puts that path into `recreatedPaths` rather
+ * than dropping it, so "we could not tell" arrives here as a
  * collision rather than as silence.)
  *
  * NEITHER SOURCE IS THE GUARD. Both are cached, both are read before the
  * write is enqueued, and a file recreated after the last refresh is
  * invisible to both. The check that AUTHORISES the destructive command
  * runs live inside the queued write — `runRestoreStagedDeletion` in
- * view.ts, review round 3. This predicate shapes the menu; that one
- * decides.
+ * view.ts. This predicate shapes the menu; that one decides.
  *
  * `recreatedPaths` is a plain set of paths and not a `GitStatus`,
  * because what the probe learns is exactly "these paths have a file in
@@ -187,34 +181,33 @@ export function isStagedDeletion(change: FileChange): boolean {
  * status model provably cannot carry (see the builder's comment on why
  * `--ignored` is not path-addressable).
  *
- * BOTH SOURCES APPLY THE ANCESTOR RULE (review round 5). The comparison
- * here used to be `u.path === change.path`, which returned false for an
- * untracked row at `notes` against a staged deletion at `notes/a.md` —
- * while the pane was DISPLAYING that `? notes` row, and while the
- * restore was about to unlink it. See `restoreTouchedPaths` for why the
- * command writes more than its argument.
+ * BOTH SOURCES APPLY THE ANCESTOR RULE. The comparison here used to be
+ * `u.path === change.path`, which returned false for an untracked row at
+ * `notes` against a staged deletion at `notes/a.md` — while the pane was
+ * DISPLAYING that `? notes` row, and while the restore was about to
+ * unlink it. See `restoreTouchedPaths` for why the command writes more
+ * than its argument.
  *
  * Non-staged-deletion rows are always false — and that is a SCOPE
- * boundary, not a safety claim about them (docs review round 1,
- * finding 4). This predicate is scoped to the one mechanism this CR
- * introduced, `git restore --source=HEAD --staged --worktree`, because
- * that is the write path the CR is responsible for and the only one its
- * reviewed diff may change.
+ * boundary, not a safety claim about them. This predicate is scoped to
+ * the one mechanism it guards,
+ * `git restore --source=HEAD --staged --worktree`, and to no other write
+ * path.
  *
- * **It is NOT that the other resets are safe.** The pre-existing
- * unstaged-deletion reset (`checkout -- notes/a.md`) has the IDENTICAL
- * parent-clobber, measured 2026-09-18 against git 2.54.0: `checkout`
- * creates missing ancestors with force exactly as `restore --worktree`
- * does, so an untracked file at `notes` is unlinked, unrecoverably and
- * with no trash. It returns false here and runs unguarded.
+ * **It is NOT that the other resets are safe.** The unstaged-deletion
+ * reset (`checkout -- notes/a.md`) has the IDENTICAL parent-clobber,
+ * measured 2026-09-18 against git 2.54.0: `checkout` creates missing
+ * ancestors with force exactly as `restore --worktree` does, so an
+ * untracked file at `notes` is unlinked, unrecoverably and with no trash.
+ * It returns false here and runs unguarded.
  *
- * That gap predates this CR and sits outside its diff, so widening this
- * predicate to cover it would change a shipped write path nothing in
- * this CR reviewed. It is a known gap, not yet fixed, and
- * `restoreTouchedPaths` and `collidesWithProbe` are shaped so the same
- * ancestor check can be reused there without re-deriving it. Read a
- * `false` from this function as "not my mechanism", never as "checked
- * and clear".
+ * It is a known gap, not yet fixed, and tracked as issue #1
+ * (https://github.com/dwbutler/better-git/issues/1). Widening this
+ * predicate to cover it would silently change a different write path, so
+ * it is left for that fix; `restoreTouchedPaths` and `collidesWithProbe`
+ * are shaped so the same ancestor check can be reused there without
+ * re-deriving it. Read a `false` from this function as "not my
+ * mechanism", never as "checked and clear".
  */
 export function stagedDeletionCollides(
   change: FileChange,
@@ -224,13 +217,13 @@ export function stagedDeletionCollides(
   if (!isStagedDeletion(change)) return false;
   if (recreatedPaths !== null && recreatedPaths.has(change.path)) return true;
   if (status === null) return false;
-  // EVERY PATH THE RESTORE WRITES, not only the leaf (review round 5).
-  // An untracked row at a PARENT component is a collision: git creates
-  // the missing ancestors with force and unlinks whatever is in the way.
-  // The round-4 shape of this line compared only `u.path ===
-  // change.path`, so with `? notes` displayed in the pane and a staged
-  // deletion at `notes/a.md` it returned false — the pane offering a
-  // Reset for the very row it was about to destroy.
+  // EVERY PATH THE RESTORE WRITES, not only the leaf. An untracked row at
+  // a PARENT component is a collision: git creates the missing ancestors
+  // with force and unlinks whatever is in the way. An earlier shape of
+  // this line compared only `u.path === change.path`, so with `? notes`
+  // displayed in the pane and a staged deletion at `notes/a.md` it
+  // returned false — the pane offering a Reset for the very row it was
+  // about to destroy.
   const touched = restoreTouchedPaths(change.path);
   return status.untracked.some((u) => touched.includes(u.path));
 }
@@ -239,17 +232,17 @@ export function stagedDeletionCollides(
  * EVERY PATH `git restore --worktree` MAY WRITE, root-most first: each
  * ancestor directory component, then the leaf.
  *
- * THE INVARIANT THE WHOLE GUARD IS NOW STATED OVER (review round 5).
- * Rounds 1-4 each patched one *shape* of collision at the leaf path, and
- * round 5 found a fifth shape on a new axis: the command does not only
- * write the leaf. `checkout_paths()` runs the entry write with
- * `state->force = 1`, and `create_directories()` in git's `entry.c` does
- * `mkdir(ancestor)` → on `EEXIST` → **`unlink()` whatever is there** →
- * retry the mkdir. So an untracked file, or a symlink, sitting at a
- * parent component of the staged-deletion path is destroyed by the
- * restore just as surely as one sitting at the leaf — and destroyed
- * unrecoverably, since it was never committed, never staged, and reaches
- * no trash. Measured against git 2.54.0, 2026-09-18.
+ * THE INVARIANT THE WHOLE GUARD IS NOW STATED OVER. Earlier versions each
+ * patched one *shape* of collision at the leaf path, and a fifth shape
+ * turned up on a new axis: the command does not only write the leaf.
+ * `checkout_paths()` runs the entry write with `state->force = 1`, and
+ * `create_directories()` in git's `entry.c` does `mkdir(ancestor)` → on
+ * `EEXIST` → **`unlink()` whatever is there** → retry the mkdir. So an
+ * untracked file, or a symlink, sitting at a parent component of the
+ * staged-deletion path is destroyed by the restore just as surely as one
+ * sitting at the leaf — and destroyed unrecoverably, since it was never
+ * committed, never staged, and reaches no trash. Measured against git
+ * 2.54.0, 2026-09-18.
  *
  * So the guard's question is no longer "is something at this path" but
  * the invariant:
@@ -267,7 +260,7 @@ export function stagedDeletionCollides(
  * existing normal directory is the common shape of this whole feature,
  * and an ancestor directory that already exists is exactly what the
  * restore wants — git's `mkdir` gets `EEXIST` on a directory and simply
- * proceeds into it. Refusing there would break the CR.
+ * proceeds into it. Refusing there would break the feature.
  *
  * Root-most first because that is the order git creates them in, and
  * because the FIRST thing in the way is the one the user should be told
@@ -314,18 +307,18 @@ export function parseWorktreeProbe(stdout: string): Set<string> {
  * Returns the offending path, or null when the probe reports nothing
  * that blocks the restore.
  *
- * TWO DIRECTIONS, AND THEY ARE DIFFERENT RULES (review round 5).
+ * TWO DIRECTIONS, AND THEY ARE DIFFERENT RULES.
  *
  * - **At or beneath the leaf.** The exact path came back (a file was
  *   recreated there), or a path BENEATH it did — a directory was created
  *   where the file goes, and `ls-files` reports the files inside it
  *   rather than the directory (see `parseWorktreeProbe`). This is the
- *   rounds 1-2 rule, unchanged.
+ *   original rule, unchanged.
  * - **At an ANCESTOR.** `ls-files --others` reports an untracked
  *   *file* (or symlink) by its own path, so a probe that includes
  *   `notes` among its pathspecs gets `notes` back when a file sits
  *   there. That is a collision: the restore will unlink it to make the
- *   directory (`restoreTouchedPaths`). Round 4's version of this
+ *   directory (`restoreTouchedPaths`). An earlier version of this
  *   function could not see it — its prefix rule runs the wrong way,
  *   catching paths *beneath* ours and never *above* — and the probe did
  *   not ask about ancestors at all, so it returned empty and the verdict
@@ -360,26 +353,22 @@ export function collidesWithProbe(
 }
 
 /**
- * Whether a working-tree row carries the inline open-note button
- * (CR-2026-09-11-git-pane-affordances, DP2, availability per DP7).
- * Defined THROUGH the menu table rather than beside it: the button
- * surfaces the menu's own "Open note" item, so it must appear exactly
- * when that item would — never on a deleted row (nothing to open), and
- * on every other row `git status` reports, wherever it lies. There is
- * no vault parameter because the menu has none
- * (CR-2026-09-14-git-ops-outside-vault): membership picks the MECHANISM
- * in the view, not whether the control exists, and a row the menu can
- * open with the icon absent would be the incoherence this function
- * exists to rule out. One rule with two entrances, so the row and its
- * menu cannot drift.
+ * Whether a working-tree row carries the inline open-note button. Defined
+ * THROUGH the menu table rather than beside it: the button surfaces the
+ * menu's own "Open note" item, so it must appear exactly when that item
+ * would — never on a deleted row (nothing to open), and on every other
+ * row `git status` reports, wherever it lies. There is no vault parameter
+ * because the menu has none: membership picks the MECHANISM in the view,
+ * not whether the control exists, and a row the menu can open with the
+ * icon absent would be the incoherence this function exists to rule out.
+ * One rule with two entrances, so the row and its menu cannot drift.
  */
 export function rowOpenable(change: FileChange): boolean {
   return rowMenuItems(change).some((item) => item.action === "open");
 }
 
 /**
- * Whether a COMMIT-DETAIL row carries the open-note button
- * (CR-2026-09-11-git-pane-affordances, DP6 as narrowed by DP7).
+ * Whether a COMMIT-DETAIL row carries the open-note button.
  * Deliberately NOT rowOpenable's rule. That one reads the row's kind
  * because a working-tree row describes the file as it is now, so
  * "deleted" means there is nothing to open. A commit row describes the
@@ -389,11 +378,10 @@ export function rowOpenable(change: FileChange): boolean {
  * say so for every kind — and the only question is whether a file
  * EXISTS at that path on disk right now. Existence, not vault
  * membership: "Obsidian has not indexed it" is a mechanism question the
- * view answers by opening through the OS
- * (CR-2026-09-14-git-ops-outside-vault), while "it is gone" is a real
+ * view answers by opening through the OS, while "it is gone" is a real
  * absence, and a row whose file is gone gets no icon rather than a dead
- * one. What the button then opens is the current file; the mismatch
- * with the row's historical content is owner-accepted (DP6).
+ * one. What the button then opens is the current file; the mismatch with
+ * the row's historical content is accepted by design.
  */
 export function commitRowOpenable(
   file: CommitFile,
@@ -402,7 +390,7 @@ export function commitRowOpenable(
   return existsOnDisk;
 }
 
-/** Copy for the confirmation modal (D2/D2b): title, body, CTA label. */
+/** Copy for the confirmation modal: title, body, CTA label. */
 export interface ConfirmCopy {
   title: string;
   body: string;
@@ -411,44 +399,42 @@ export interface ConfirmCopy {
 
 /**
  * The two destructive actions confirm with deliberately DIFFERENT copy —
- * a shared "Are you sure?" would re-merge exactly what D1 split apart.
- * The untracked-reset case is the one convergence: there is no committed
- * state to restore, so reset IS a trash operation and the modal must say
- * so instead of reusing the restore wording.
+ * a shared "Are you sure?" would re-merge two actions that were
+ * deliberately split apart. The untracked-reset case is the one
+ * convergence: there is no committed state to restore, so reset IS a
+ * trash operation and the modal must say so instead of reusing the
+ * restore wording.
  *
- * `indexed` names WHICH trash the file lands in
- * (CR-2026-09-14-git-ops-outside-vault). An Obsidian-indexed row goes to
- * the vault trash via `fileManager.trashFile`; a row Obsidian does not
- * index goes to the SYSTEM trash via Electron `shell.trashItem` (DP2).
+ * `indexed` names WHICH trash the file lands in. An Obsidian-indexed row
+ * goes to the vault trash via `fileManager.trashFile`; a row Obsidian
+ * does not index goes to the SYSTEM trash via Electron `shell.trashItem`.
  * The copy has to track that, because it is the one place the user is
  * told where to look to undo this — the old wording promised "your vault
  * trash" unconditionally, which for an unindexed row was simply false.
- * Recoverability itself is identical either way, which is what D3's
- * objection actually protected; only the can differs.
+ * Recoverability itself is identical either way, and that is what the
+ * recoverability rule actually protects; only the can differs.
  *
- * The STAGED-DELETION reset (CR-2026-09-16-git-pane-sweep-and-staged-reset)
- * needs its own case and NO new parameter: it is already fully named by
- * the `change` this function takes (isStagedDeletion above). The default
- * reset copy would be false for it twice over — nothing is discarded,
- * and "uncommitted edits cannot be recovered" is exactly backwards when
- * the committed version is what comes back. Like the tracked reset it is
- * indexing-independent, because no trash is involved at all.
+ * The STAGED-DELETION reset needs its own case and NO new parameter: it
+ * is already fully named by the `change` this function takes
+ * (isStagedDeletion above). The default reset copy would be false for it
+ * twice over — nothing is discarded, and "uncommitted edits cannot be
+ * recovered" is exactly backwards when the committed version is what
+ * comes back. Like the tracked reset it is indexing-independent, because
+ * no trash is involved at all.
  *
- * ITS SAFETY CLAUSE DESCRIBES THE CHECK, NOT AN OUTCOME — and that is
- * the whole point (docs review rounds 1 and 3, finding 3 then finding
- * 1). Two absolutes were tried here and both were false in the same
- * window. "Nothing is discarded." (until 2026-09-18) promised an
+ * ITS SAFETY CLAUSE DESCRIBES THE CHECK, NOT AN OUTCOME — and that is the
+ * whole point. Two absolutes were tried here and both were false in the
+ * same window. "Nothing is discarded." (until 2026-09-18) promised an
  * outcome the guard cannot guarantee; "...this is cancelled rather than
- * written over" (until 2026-09-18, same day) promised the refusal
- * always fires, which is the identical overclaim wearing the guard's
- * own vocabulary. The case both denied: a file appearing at the path
- * (or at an ancestor of it) between the execution-time check and the
- * restore process actually starting is overwritten, not cancelled.
- * That residual is accepted and documented
- * (`docs/architecture.md`, *The check that decides runs at EXECUTION
- * time, and fails closed*).
+ * written over" (until 2026-09-18, same day) promised the refusal always
+ * fires, which is the identical overclaim wearing the guard's own
+ * vocabulary. The case both denied: a file appearing at the path (or at
+ * an ancestor of it) between the execution-time check and the restore
+ * process actually starting is overwritten, not cancelled. That residual
+ * is accepted and documented (`docs/architecture.md`, *The check that
+ * decides runs at EXECUTION time, and fails closed*).
  *
- * THE RULE THOSE TWO ROUNDS ESTABLISHED: any sentence here that
+ * THE RULE THOSE TWO FAILURES ESTABLISHED: any sentence here that
  * GUARANTEES a result is false inside a race the code admits it has.
  * So the copy states only what the code unconditionally does — it looks
  * at the path before restoring, and stops if it finds something — and
@@ -501,8 +487,7 @@ export function confirmCopy(
 }
 
 /**
- * The answer to the EXECUTION-TIME collision check (review rounds 3
- * and 4).
+ * The answer to the EXECUTION-TIME collision check.
  *
  * Four outcomes, and only the first permits the destructive command.
  * Everything else refuses — but each refusal says something different,
@@ -512,26 +497,25 @@ export function confirmCopy(
  * |---|---|---|
  * | `clear` | nothing occupies the path | (the restore runs) |
  * | `collided` | git sees an untracked file/dir there | move it aside |
- * | `occupied` | the FILESYSTEM has something there that git did not report — the case-only collision (round 4) | move it aside, under the name it really has |
+ * | `occupied` | the FILESYSTEM has something there that git did not report — the case-only collision | move it aside, under the name it really has |
  * | `unknown` | a check itself failed | fix git / permissions, retry |
  *
- * `"unknown"` is round 3's point: a FAILED probe is NOT `"clear"`. On an
+ * `"unknown"` exists because a FAILED probe is NOT `"clear"`. On an
  * operation that destroys an uncommitted file with no trash anywhere, an
  * undetermined answer must refuse exactly as a positive one does.
  *
- * `"occupied"` is round 4's. It exists as its own verdict rather than
- * folding into `"collided"` for one reason that is entirely about the
- * Notice: when the collision is case-only, the path the GUARD knows
- * (`Readme.md`, from the staged deletion) is not the path the user sees
- * on disk (`readme.md`). Telling them "a new file now exists at
- * Readme.md" names a file they never created. So this verdict carries
- * the on-disk name into `refusalNotice` and the message says what is
- * actually there.
+ * `"occupied"` exists as its own verdict rather than folding into
+ * `"collided"` for one reason that is entirely about the Notice: when the
+ * collision is case-only, the path the GUARD knows (`Readme.md`, from the
+ * staged deletion) is not the path the user sees on disk (`readme.md`).
+ * Telling them "a new file now exists at Readme.md" names a file they
+ * never created. So this verdict carries the on-disk name into
+ * `refusalNotice` and the message says what is actually there.
  */
 export type CollisionVerdict = "clear" | "collided" | "occupied" | "unknown";
 
 /**
- * What a filesystem occupancy check found at the path — the round-4
+ * What a filesystem occupancy check found at the path — the second
  * signal, and the one that is correct in the VOLUME's own case
  * semantics rather than git's.
  *
@@ -559,9 +543,9 @@ export type CollisionVerdict = "clear" | "collided" | "occupied" | "unknown";
  * and `stat` (which follows the link) would report ENOENT for a path the
  * restore would still clobber.
  *
- * IT WALKS EVERY PATH THE RESTORE WRITES, not just the leaf (review
- * round 5). `restoreTouchedPaths` says which those are; the per-path
- * rule differs by ROLE, and that difference is the whole invariant:
+ * IT WALKS EVERY PATH THE RESTORE WRITES, not just the leaf.
+ * `restoreTouchedPaths` says which those are; the per-path rule differs
+ * by ROLE, and that difference is the whole invariant:
  *
  * - **leaf** — anything present is a collision. The restore writes a
  *   file there and would clobber it.
@@ -573,7 +557,7 @@ export type CollisionVerdict = "clear" | "collided" | "occupied" | "unknown";
  *
  * That role split is why `ENOTDIR` at the leaf must map to `present` and
  * never `absent`. `ENOTDIR` means a parent component is not a directory,
- * i.e. exactly the round-5 hazard — but the walk reaches it as a
+ * i.e. exactly the ancestor hazard — but the walk reaches it as a
  * *present non-directory ancestor* before the leaf is ever `lstat`ed, so
  * in practice the ancestor answer is the one returned, with the ancestor
  * named.
@@ -615,9 +599,8 @@ export function occupancyVerdict(occupancy: FsOccupancy): CollisionVerdict {
  * Combine the git probe's verdict with the filesystem check's, for the
  * one decision that authorises the destructive command.
  *
- * THE TWO ARE COMPLEMENTARY AND BOTH ARE KEPT (round 4) — but they are
- * not symmetric, and stating the asymmetry accurately is what docs
- * review round 1 finding 6 was about:
+ * THE TWO ARE COMPLEMENTARY AND BOTH ARE KEPT — but they are not
+ * symmetric, and the asymmetry is easy to state wrongly:
  *
  * - The FILESYSTEM CHECK carries the only signal the other genuinely
  *   lacks: a case-only occupant, at the leaf or at an ANCESTOR. git's
@@ -632,10 +615,11 @@ export function occupancyVerdict(occupancy: FsOccupancy): CollisionVerdict {
  *   walk respelled. In practice the two agree on everything else.
  *
  * **The probe is NOT the one that sees an IGNORED recreation** — that
- * framing is wrong, however natural it is from round 2's history. An
+ * framing is wrong, however natural it is from the guard's history. An
  * `lstat` sees an occupied leaf regardless of `.gitignore`; ignore rules
  * govern what git REPORTS, not what exists on disk. The probe mattered
- * in round 2 because the filesystem check did not exist yet.
+ * for ignored files only because, when it was added, the filesystem check
+ * did not exist yet.
  *
  * OR-ed, with UNKNOWN DOMINATING. The ordering is deliberate and is the
  * fail-closed rule stated as precedence:
@@ -649,8 +633,9 @@ export function occupancyVerdict(occupancy: FsOccupancy): CollisionVerdict {
  *
  * `"collided"` wins over `"occupied"` when both fire, because git's
  * answer is the more specific one and its message is the one users have
- * seen since round 1; `"occupied"` is reserved for the case git could
- * not see, which is exactly when its distinct wording is needed.
+ * seen since the guard first shipped; `"occupied"` is reserved for the
+ * case git could not see, which is exactly when its distinct wording is
+ * needed.
  */
 export function combineVerdicts(
   git: CollisionVerdict,
@@ -668,12 +653,12 @@ export function combineVerdicts(
  * stays testable without a git binary — `view.ts` supplies only the
  * `GitResult` shape it already has.
  *
- * FAIL CLOSED. Before round 3, `probeStagedDeletions` did
- * `if (!res.ok) continue;`, which dropped a failed probe out of the set
- * entirely — downstream indistinguishable from "probed fine, no
- * collision". That is an unknown reading as SAFE on the one command in
- * this pane that can destroy a file irrecoverably, so it is now its own
- * verdict and every consumer must refuse on it.
+ * FAIL CLOSED. `probeStagedDeletions` once did `if (!res.ok) continue;`,
+ * which dropped a failed probe out of the set entirely — downstream
+ * indistinguishable from "probed fine, no collision". That is an unknown
+ * reading as SAFE on the one command in this pane that can destroy a file
+ * irrecoverably, so it is now its own verdict and every consumer must
+ * refuse on it.
  */
 export function probeVerdict(
   path: string,
@@ -683,9 +668,8 @@ export function probeVerdict(
 }
 
 /**
- * `probeVerdict` plus WHICH path is in the way — the ancestor-aware form
- * (review round 5), and the one every caller that writes a Notice must
- * use.
+ * `probeVerdict` plus WHICH path is in the way — the ancestor-aware
+ * form, and the one every caller that writes a Notice must use.
  *
  * The blocking path is not always the row's path: when a file sits at an
  * ancestor (`notes` in the way of `notes/a.md`), naming `notes/a.md`
@@ -707,9 +691,9 @@ export function probeVerdictFor(
 
 /**
  * The same judgement against a probe result set that has already been
- * parsed — the shape the BATCHED refresh probe needs (review round 5,
- * finding 2), where one `ls-files` answers for every staged-deletion row
- * at once and each row reads its own answer out of the shared set.
+ * parsed — the shape the BATCHED refresh probe needs, where one
+ * `ls-files` answers for every staged-deletion row at once and each row
+ * reads its own answer out of the shared set.
  *
  * Safe to share one set across rows because every rule here is keyed on
  * the row's own path and its own ancestors: an entry belonging to
@@ -737,22 +721,21 @@ export function probeVerdictFromSet(
  * one of its three refusal sites and hand-wrote the other two, one of
  * them TRUNCATED so it dropped the "Move it aside first" remedy — the
  * exact drift this helper exists to prevent, arriving in the same commit
- * that added the helper (review round 4, finding 2). Every site now
- * calls here.
+ * that added the helper. Every site now calls here.
  *
  * `blocking` NAMES WHAT IS ACTUALLY IN THE WAY, and it is not always
- * `path` (review rounds 4 and 5). Two ways they diverge, and both would
- * otherwise send the user hunting for a file that is not there:
+ * `path`. Two ways they diverge, and both would otherwise send the user
+ * hunting for a file that is not there:
  *
- * - **case-only** (`"occupied"`, round 4): the guard refuses a restore
- *   of `Readme.md` because `readme.md` is in the way. Saying "a new file
- *   now exists at Readme.md" names a path the user never typed.
- * - **ancestor** (round 5): the guard refuses a restore of `notes/a.md`
- *   because a file is at `notes`. Naming `notes/a.md` is worse than
- *   unhelpful — there is nothing at `notes/a.md`, and the user would
- *   conclude the pane is broken. `role: "ancestor"` selects wording that
- *   states the relationship, because "notes is in the way" is opaque
- *   without saying *of what*.
+ * - **case-only** (`"occupied"`): the guard refuses a restore of
+ *   `Readme.md` because `readme.md` is in the way. Saying "a new file now
+ *   exists at Readme.md" names a path the user never typed.
+ * - **ancestor**: the guard refuses a restore of `notes/a.md` because a
+ *   file is at `notes`. Naming `notes/a.md` is worse than unhelpful —
+ *   there is nothing at `notes/a.md`, and the user would conclude the
+ *   pane is broken. `role: "ancestor"` selects wording that states the
+ *   relationship, because "notes is in the way" is opaque without saying
+ *   *of what*.
  *
  * `blocking` defaults to `path` with `role: "leaf"`, which is correct
  * for every caller that has neither divergence.
@@ -814,7 +797,7 @@ export function refusalNotice(
  * that directory's listing — or the path unchanged when it already
  * matches, or when no entry folds onto it.
  *
- * PURE, AND HERE RATHER THAN IN `view.ts` (review round 5, finding 3).
+ * PURE, AND HERE RATHER THAN IN `view.ts`.
  * It used to live inside `fsOccupancy`'s `readdirSync` call, which fused
  * a decidable question — "given these entries and this basename, which
  * entry is this?" — to I/O, and made its case-folding branch UNREACHABLE
@@ -852,7 +835,7 @@ export function respellFromEntries(
 
 /**
  * The argv budget for one batched `ls-files` pathspec list, in BYTES of
- * UTF-8 path text (review round 5, finding 2).
+ * UTF-8 path text.
  *
  * 128 KiB, deliberately far under every platform's real ceiling rather
  * than tuned to one. macOS `ARG_MAX` is 1 MiB and Linux's is typically

@@ -4,8 +4,7 @@
    Prepended to BOTH plugins' stylesheets at build time (see
    esbuild.config.mjs / build.sh) so any token shared by the Planner and
    Chat plugins has a single source of truth and cannot drift between the
-   two independently-shipped styles.css files
-   (CR-2026-07-18-extract-planner-plugin, D4).
+   two independently-shipped styles.css files.
 
    Currently intentionally minimal: the two components share no custom
    properties today — both build on Obsidian's own theme variables

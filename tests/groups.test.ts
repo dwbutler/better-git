@@ -52,8 +52,8 @@ function change(path: string, origPath?: string): FileChange {
 
 const CONFIG_DIR = ".obsidian";
 
-/** The DP2 default with nothing toggled: every row open unless one of
- * the directories it stands for is the config folder. (folderOpenStates
+/** The default with nothing toggled: every row open unless one of the
+ * directories it stands for is the config folder. (folderOpenStates
  * with empty overrides must agree — asserted in its suite.) */
 const defaultOpen = (node: TreeNode<{ path: string }>) =>
   !node.dirs.includes(CONFIG_DIR);
@@ -86,7 +86,7 @@ function picture<T extends { path: string }>(rows: TreeRow<T>[]): string[] {
   );
 }
 
-describe("buildTree (git-hierarchical-file-tree CR)", () => {
+describe("buildTree", () => {
   it("puts root-level files on the root node itself, never a phantom folder", () => {
     const tree = buildTree([change("root.md"), change("another root.md")]);
     expect(tree.path).toBe("");
@@ -168,7 +168,7 @@ describe("buildTree (git-hierarchical-file-tree CR)", () => {
   });
 });
 
-describe("buildTree compression (DP3)", () => {
+describe("buildTree compression", () => {
   it("compresses a run of single-child directories into one row", () => {
     const tree = buildTree([
       change("knowledge-base/change-requests/CR-x/plan.md")
@@ -232,7 +232,7 @@ describe("buildTree compression (DP3)", () => {
   });
 });
 
-describe("configDirRepoPath (review round 2 finding 3)", () => {
+describe("configDirRepoPath", () => {
   it("is the bare config dir when the repo IS the vault", () => {
     expect(configDirRepoPath("/v", "/v", ".obsidian")).toBe(".obsidian");
     expect(configDirRepoPath("/v/", "/v", "config")).toBe("config");
@@ -259,7 +259,7 @@ describe("configDirRepoPath (review round 2 finding 3)", () => {
   });
 });
 
-describe("folderOpenStates default (DP2, nothing toggled)", () => {
+describe("folderOpenStates default (nothing toggled)", () => {
   it("opens every row except one standing for the config folder", () => {
     const tree = buildTree([change("src/a.ts"), change(".obsidian/app.json")]);
     const open = openPredicate(tree);
@@ -269,7 +269,7 @@ describe("folderOpenStates default (DP2, nothing toggled)", () => {
     expect(open(tree)).toBe(true);
   });
 
-  it("closes a compressed run that STARTS at the config folder (DP3's last consequence)", () => {
+  it("closes a compressed run that STARTS at the config folder (compression's last consequence)", () => {
     const tree = buildTree([change(".obsidian/plugins/x/main.js")]);
     const run = tree.folders[0];
     expect(run.label).toBe(".obsidian/plugins/x");
@@ -325,13 +325,13 @@ describe("folderOpenStates default (DP2, nothing toggled)", () => {
 });
 
 /**
- * The REFERENCE MODEL for folder state (review round 2 finding 1): the
- * tree with NO compression, one row per directory, the rules of
- * folderOpenStates' doc comment applied directory by directory. A file
- * is visible iff every directory on its path is effectively open; a
- * root-level file iff the root ("") is. The implementation must agree
- * with this on every file set, every override map, and every reshape —
- * that agreement is what "compression is only a rendering" means.
+ * The REFERENCE MODEL for folder state: the tree with NO compression,
+ * one row per directory, the rules of folderOpenStates' doc comment
+ * applied directory by directory. A file is visible iff every directory
+ * on its path is effectively open; a root-level file iff the root ("")
+ * is. The implementation must agree with this on every file set, every
+ * override map, and every reshape — that agreement is what "compression
+ * is only a rendering" means.
  */
 function referenceVisible(
   items: { path: string }[],
@@ -429,7 +429,7 @@ function toggleRow(
   applyFolderToggle(overrides, row.node, !row.open, configDirPath);
 }
 
-describe("folder state across reshapes (review round 2 finding 1) — matrix", () => {
+describe("folder state across reshapes — matrix", () => {
   const files = (...paths: string[]) => paths.map((p) => change(p));
 
   interface Reshape {
@@ -473,7 +473,7 @@ describe("folder state across reshapes (review round 2 finding 1) — matrix", (
       hidden: [".obsidian/workspace.json"]
     },
     {
-      name: "(round 1) expanded .obsidian run SPLITS: the path to the opened directory stays revealed",
+      name: "expanded .obsidian run SPLITS: the path to the opened directory stays revealed",
       before: [".obsidian/plugins/x/main.js"],
       toggles: [".obsidian/plugins/x"],
       after: [".obsidian/plugins/x/main.js", ".obsidian/app.json"],
@@ -818,7 +818,7 @@ describe("folder state across reshapes — property over generated reshapes", ()
     }
   });
 
-  it("DP5 keyboard walk and its controller hold across 300 random multi-zone trees and every Left/Right fold", { timeout: 30000 }, () => {
+  it("the keyboard walk and its controller hold across 300 random multi-zone trees and every Left/Right fold", { timeout: 30000 }, () => {
     const rand = prng(505);
     const AREAS: ChangeArea[] = ["staged", "unstaged", "untracked", "conflicted"];
     const zoneOf = (area: ChangeArea): NavZone =>
@@ -871,11 +871,11 @@ describe("folder state across reshapes — property over generated reshapes", ()
           expect(next[i + 1]?.parent).toBe(i);
         } else {
           // The "/" row is the one folder that can be open with NO
-          // painted child (CR-2026-09-16-git-pane-sweep-and-staged-reset,
-          // B1): it is painted whenever the zone has content, and the
-          // top-level folders are its SIBLINGS at depth 0, not its
-          // children. So expanding it paints a child only when the zone
-          // has root-level files. When it does, the ordinary rule holds.
+          // painted child: it is painted whenever the zone has content,
+          // and the top-level folders are its SIBLINGS at depth 0, not
+          // its children. So expanding it paints a child only when the
+          // zone has root-level files. When it does, the ordinary rule
+          // holds.
           if (next[i + 1] !== undefined && next[i + 1].parent === i) {
             expect(next[i + 1].depth).toBeGreaterThan(after.depth);
           } else {
@@ -914,7 +914,7 @@ describe("folder state across reshapes — property over generated reshapes", ()
   });
 });
 
-describe("previewTargets (DP4, review round 1 finding 2)", () => {
+describe("previewTargets", () => {
   const items = [
     change("root.md"),
     change("a/x.md"),
@@ -928,10 +928,9 @@ describe("previewTargets (DP4, review round 1 finding 2)", () => {
     expect(picture(rows)[2]).toBe("0:a/");
     const targets = previewTargets(rows);
     expect([...targets.keys()]).toEqual([0, 2, 3, 6]);
-    // The "/" row tints EVERY painted row (B3,
-    // CR-2026-09-16-git-pane-sweep-and-staged-reset). Measured pre-fix:
-    // `[0, 1]` — itself and its own file only — because the ancestor
-    // stack popped it at the first depth-0 top-level folder.
+    // The "/" row tints EVERY painted row. Measured pre-fix: `[0, 1]` —
+    // itself and its own file only — because the ancestor stack popped
+    // it at the first depth-0 top-level folder.
     expect(targets.get(0)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     // Every OTHER folder is untouched by that fix: a root-only change.
     expect(targets.get(2)).toEqual([2, 3, 4, 5]);
@@ -974,7 +973,7 @@ describe("previewTargets (DP4, review round 1 finding 2)", () => {
   });
 });
 
-describe("subtreePathSets (DP1, review round 1 finding 3)", () => {
+describe("subtreePathSets", () => {
   it("yields the same set zoneFolderPaths does, for every node, from one pass", () => {
     const rename: FileChange = {
       path: "src/new.ts",
@@ -1013,9 +1012,8 @@ describe("subtreePathSets (DP1, review round 1 finding 3)", () => {
       );
     }
     // The discipline itself, spelled out: rename both sides, copy source
-    // excluded, compressed run resolved — and, since
-    // CR-2026-09-16-git-pane-sweep-and-staged-reset (B2), the root row
-    // recursive like every other folder rather than root-level only.
+    // excluded, compressed run resolved — and the root row recursive
+    // like every other folder rather than root-level only.
     expect(sets.get("src")).toContain("old dir/old.ts");
     expect(sets.get("dir")).toEqual(["dir/copy.md"]);
     expect(sets.get("")).toEqual([
@@ -1033,10 +1031,10 @@ describe("subtreePathSets (DP1, review round 1 finding 3)", () => {
 
   it("is derived without rescanning the zone per folder", () => {
     // N files in N distinct folders. The old per-row scan touched every
-    // file's path once per folder row — N² reads (25 million at 5,000,
-    // the reviewer's figure). Count reads through a getter: building
-    // the tree costs a few reads per file (split, sort comparisons),
-    // and the path sets must add O(N), not O(N²).
+    // file's path once per folder row — N² reads (25 million at 5,000).
+    // Count reads through a getter: building the tree costs a few reads
+    // per file (split, sort comparisons), and the path sets must add
+    // O(N), not O(N²).
     const n = 2000;
     let reads = 0;
     const items: FileChange[] = [];
@@ -1085,12 +1083,11 @@ describe("paintedRows (painted order, collapsed subtrees skipped)", () => {
     ]);
   });
 
-  it("paints the '/' row even with NO root-level files (B1)", () => {
-    // CR-2026-09-16-git-pane-sweep-and-staged-reset, B1. Measured
-    // pre-fix: `["0:a/", "1:a/x.md"]` — no "/" row at all, because
-    // `paintedRows` gated it on `root.files.length > 0`, so the row's
-    // presence tracked an irrelevant fact about WHERE the changes sat
-    // and its zone-wide sweep button vanished with it.
+  it("paints the '/' row even with NO root-level files", () => {
+    // Measured pre-fix: `["0:a/", "1:a/x.md"]` — no "/" row at all,
+    // because `paintedRows` gated it on `root.files.length > 0`, so the
+    // row's presence tracked an irrelevant fact about WHERE the changes
+    // sat and its zone-wide sweep button vanished with it.
     //
     // NOTE the "/" row has no child painted directly beneath it here —
     // `a/` is its SIBLING at depth 0, not its child. That is deliberate
@@ -1102,8 +1099,9 @@ describe("paintedRows (painted order, collapsed subtrees skipped)", () => {
   });
 
   it("still paints NOTHING for a zone with no changes at all", () => {
-    // B1 is "always paint `/` when the tree has content", not "always
-    // paint `/`". An empty zone has no rows and `/` is not an exception.
+    // The rule is "always paint `/` when the tree has content", not
+    // "always paint `/`". An empty zone has no rows and `/` is not an
+    // exception.
     expect(paintedRows(buildTree([]), allOpen)).toEqual([]);
   });
 
@@ -1157,11 +1155,11 @@ describe("paintedRows (painted order, collapsed subtrees skipped)", () => {
   });
 });
 
-describe("the '/' row (CR-2026-09-16-git-pane-sweep-and-staged-reset, B1/B2/B3)", () => {
+describe("the '/' row: painted, recursive, fully tinted", () => {
   // THREE levels — root, one down, two down — and that is not
   // decoration. A two-level fixture cannot tell a RECURSIVE root set
   // from a one-level-deep one, so it would pass against a half-fix. This
-  // is the fixture every measurement in the CR's plan was taken on.
+  // is the fixture every pre-fix measurement below was taken on.
   const items = [change("a.md"), change("docs/b.md"), change("docs/deep/c.md")];
   const tree = buildTree(items);
   const rows = paintedRows(tree, allOpen);
@@ -1183,7 +1181,7 @@ describe("the '/' row (CR-2026-09-16-git-pane-sweep-and-staged-reset, B1/B2/B3)"
     ]);
   });
 
-  it("B1 — paints '/' when every change sits in subfolders", () => {
+  it("paints '/' when every change sits in subfolders", () => {
     // The pre-fix gate was `root.files.length > 0`, so this zone had no
     // "/" row and therefore no sweep control at all.
     const noRootFile = buildTree([
@@ -1205,7 +1203,7 @@ describe("the '/' row (CR-2026-09-16-git-pane-sweep-and-staged-reset, B1/B2/B3)"
     ]);
   });
 
-  it("B2 — '/'s path set is the whole zone, two levels down included", () => {
+  it("'/'s path set is the whole zone, two levels down included", () => {
     // Pre-fix: ["a.md"]. The `if (node.path !== "")` guard in
     // subtreePathSets was true for every node EXCEPT the root.
     const sets = subtreePathSets(tree);
@@ -1214,7 +1212,7 @@ describe("the '/' row (CR-2026-09-16-git-pane-sweep-and-staged-reset, B1/B2/B3)"
     expect(sets.get("")).toContain("docs/deep/c.md");
   });
 
-  it("B3 — '/'s preview tints EVERY painted row, as an exact array", () => {
+  it("'/'s preview tints EVERY painted row, as an exact array", () => {
     // Pre-fix: [0, 1]. Asserted as the exact array of every index, not a
     // length and not a subset: the defect is UNDER-inclusion, and a
     // subset assertion (`toContain`, `arrayContaining`) passes happily
@@ -1223,14 +1221,14 @@ describe("the '/' row (CR-2026-09-16-git-pane-sweep-and-staged-reset, B1/B2/B3)"
     expect(rows).toHaveLength(6);
   });
 
-  it("B2 and B3 AGREE — the preview describes exactly the submitted set", () => {
-    // The property that keeps DP3 honest. David answered "no
-    // confirmation" on the grounds that *"it highlights what will be
-    // staged which is enough confirmation"*, so the highlight and the
-    // write must name the same files. Checking each separately would not
-    // catch them drifting apart, which is precisely how B3 came to be
-    // truthful only by accident (a non-recursive button matched a
-    // non-recursive tint) before B2 was fixed.
+  it("the path set and the preview AGREE — the preview describes exactly the submitted set", () => {
+    // The property that keeps "no confirmation" honest. The sweep asks
+    // for no confirmation on the grounds that the highlight shows what
+    // will be staged, which is confirmation enough, so the highlight and
+    // the write must name the same files. Checking each separately would
+    // not catch them drifting apart, which is precisely how the tint came
+    // to be truthful only by accident (a non-recursive button matched a
+    // non-recursive tint) before the path set was made recursive.
     const submitted = new Set(subtreePathSets(tree).get("") ?? []);
     const tintedFiles = new Set(
       (previewTargets(rows).get(0) ?? [])
@@ -1261,12 +1259,12 @@ describe("the '/' row (CR-2026-09-16-git-pane-sweep-and-staged-reset, B1/B2/B3)"
     // `depth` feeds BOTH previewTargets and the rendered indent
     // (`--dgit-depth`, 14px a level in styles/git.css), so a fix that
     // re-depthed the tree to make the root a true ancestor would have
-    // shifted every folder right. B3 special-cases the root in
+    // shifted every folder right. The fix special-cases the root in
     // previewTargets instead, precisely so this stays true.
     expect(rows.map((r) => r.depth)).toEqual([0, 1, 0, 1, 2, 1]);
-    // Including in the B1-only case, where the "/" row is newly present:
-    // the top-level folder stays at depth 0 beside it, not indented
-    // under it.
+    // Including in the no-root-file case, where the "/" row is newly
+    // present: the top-level folder stays at depth 0 beside it, not
+    // indented under it.
     const noRootFile = paintedRows(
       buildTree([change("docs/b.md"), change("docs/deep/c.md")]),
       allOpen
@@ -1275,9 +1273,9 @@ describe("the '/' row (CR-2026-09-16-git-pane-sweep-and-staged-reset, B1/B2/B3)"
   });
 
   it("'/' sweeps only ITS OWN zone — no cross-zone leakage", () => {
-    // The hierarchical-tree CR's DP1 rule, which B2 widens the scope
-    // WITHIN but does not touch: each zone gets its own tree, so the
-    // recursive root set can never reach another zone's files.
+    // The zone-scoping rule, which the recursive root set widens the
+    // scope WITHIN but does not touch: each zone gets its own tree, so
+    // the recursive root set can never reach another zone's files.
     const stagedZone = [change("a.md"), change("docs/b.md")];
     const unstagedZone = [change("docs/deep/c.md"), change("other/d.md")];
     expect(subtreePathSets(buildTree(stagedZone)).get("")).toEqual([
@@ -1291,12 +1289,11 @@ describe("the '/' row (CR-2026-09-16-git-pane-sweep-and-staged-reset, B1/B2/B3)"
   });
 
   it("'/' includes rows Obsidian does not index", () => {
-    // Staging never consulted the vault
-    // (CR-2026-09-14-git-ops-outside-vault), and the recursive root set
-    // must not quietly re-introduce a gate. `.obsidian/**` is the
-    // acceptance case. Its row starts COLLAPSED by default, which is
-    // exactly why the folder row stands in for its hidden subtree in the
-    // preview — and the path set is unaffected by collapse either way.
+    // Staging never consulted the vault, and the recursive root set must
+    // not quietly re-introduce a gate. `.obsidian/**` is the acceptance
+    // case. Its row starts COLLAPSED by default, which is exactly why
+    // the folder row stands in for its hidden subtree in the preview —
+    // and the path set is unaffected by collapse either way.
     const zone = [
       change(".obsidian/community-plugins.json"),
       change(".obsidian/plugins/p/data.json"),
@@ -1317,8 +1314,9 @@ describe("the '/' row (CR-2026-09-16-git-pane-sweep-and-staged-reset, B1/B2/B3)"
   });
 
   it("a rename contributes BOTH sides through the root's set", () => {
-    // pushPathspec's discipline is unchanged by B2, but the root is now
-    // the one row that can submit a rename it does not directly contain.
+    // pushPathspec's discipline is unchanged by the recursive root set,
+    // but the root is now the one row that can submit a rename it does
+    // not directly contain.
     const rename: FileChange = {
       path: "docs/new.md",
       origPath: "docs/old.md",
@@ -1332,17 +1330,17 @@ describe("the '/' row (CR-2026-09-16-git-pane-sweep-and-staged-reset, B1/B2/B3)"
   });
 
   it("computes a path set for the root — the data the sweep button submits", () => {
-    // DP3 = A (no confirmation) is a claim about the VIEW, and it used
-    // to be asserted here by checking that `groups.ts` exports no
-    // identifier matching /confirm/i. That guarded nothing: a modal
-    // would be added in `view.ts`'s `renderFolderRow()`, so the export
-    // list would stay unchanged and the test stay green (review round 2,
-    // F3). The real assertion now drives the `/` button and asserts no
-    // modal opens — tests/git/row-actions.test.ts, "the `/` sweep button
-    // writes WITHOUT confirming".
+    // "No confirmation" is a claim about the VIEW, and it used to be
+    // asserted here by checking that `groups.ts` exports no identifier
+    // matching /confirm/i. That guarded nothing: a modal would be added
+    // in `view.ts`'s `renderFolderRow()`, so the export list would stay
+    // unchanged and the test stay green. The real assertion now drives
+    // the `/` button and asserts no modal opens —
+    // tests/row-actions.test.ts, "the `/` sweep button writes WITHOUT
+    // confirming".
     //
     // What belongs here is what `groups.ts` actually decides: the root's
-    // recursive path set (B2), which is the payload that button submits.
+    // recursive path set, which is the payload that button submits.
     const zone = [change("a.md"), change("docs/b.md"), change("docs/deep/c.md")];
     expect(subtreePathSets(buildTree(zone)).get("")).toEqual([
       "a.md",
@@ -1392,7 +1390,7 @@ describe("labels", () => {
 describe("parseWidth", () => {
   it("yields the DEFAULT (not the minimum) for an absent or empty key", () => {
     // Number(null) is 0 — without the null guard every fresh install
-    // would clamp to the min-width floor (review R5 finding 19).
+    // would clamp to the min-width floor.
     expect(parseWidth(null, SIDEBAR_WIDTH_BOUNDS)).toBe(
       SIDEBAR_WIDTH_BOUNDS.default
     );
@@ -1458,14 +1456,14 @@ describe("clampWidth", () => {
   });
 
   it("keeps the sidebar bounds' values stable (persisted widths depend on them)", () => {
-    // The sidebar keeps the pre-CR range so no user's stored width
-    // re-clamps to a different value (DP7).
+    // The sidebar keeps its original range so no user's stored width
+    // re-clamps to a different value.
     expect(SIDEBAR_WIDTH_BOUNDS).toEqual({ min: 180, max: 600, default: 260 });
   });
 });
 
 describe("parseListOpen", () => {
-  it("is collapsed for an absent key — DP6's default — and for garbage", () => {
+  it("is collapsed for an absent key — the default — and for garbage", () => {
     expect(parseListOpen(null)).toBe(false);
     expect(parseListOpen("")).toBe(false);
     expect(parseListOpen("true")).toBe(false);
@@ -1503,7 +1501,7 @@ function expectedParent(rows: NavRow[], i: number): number {
 }
 
 /**
- * DP5's keyboard contract, checked row by row against an independently
+ * The keyboard contract, checked row by row against an independently
  * computed reading of the painted structure. Shared by the property run
  * and the boundary table below.
  */
@@ -1535,7 +1533,7 @@ function actionFor(
 }
 
 /**
- * The view-layer half of DP5 (review round 4): for a given nav sequence
+ * The view-layer half of the keyboard walk: for a given nav sequence
  * and cursor, the pure controller routes every key the way the view
  * must apply it, and revalidation never yields an unpainted cursor.
  */
@@ -1641,7 +1639,7 @@ function checkNav(
   // 3. No cursor, or a cursor no longer painted: Down/Home land on the
   //    first row, Up/End on the last; Left/Right — motions relative to
   //    a row — do nothing, so an orientation keypress never selects a
-  //    file and loads its diff (round 4 finding 3).
+  //    file and loads its diff.
   const stale: NavCursor = { kind: "folder", zone: "staged", path: "no/such/dir" };
   for (const cursor of [null, stale]) {
     for (const move of ["down", "home"] as NavMove[]) {
@@ -1695,13 +1693,13 @@ function checkNav(
     //    child); no-op on a file, and no-op on an expanded folder with
     //    no painted child.
     //
-    //    That last case became reachable with
-    //    CR-2026-09-16-git-pane-sweep-and-staged-reset's B1: an open "/"
-    //    in a zone whose changes all sit in subfolders paints no child
-    //    of its own, and its next row is a top-level FOLDER that
-    //    paintedRows deliberately keeps as its SIBLING at depth 0.
-    //    Stepping onto it would move the cursor on a Right that had
-    //    nothing to step into. This assertion is what caught it.
+    //    That last case became reachable once "/" was painted whenever
+    //    its zone has content: an open "/" in a zone whose changes all
+    //    sit in subfolders paints no child of its own, and its next row
+    //    is a top-level FOLDER that paintedRows deliberately keeps as
+    //    its SIBLING at depth 0. Stepping onto it would move the cursor
+    //    on a Right that had nothing to step into. This assertion is
+    //    what caught it.
     const right = stepNav(rows, cursor, "right");
     const next = rows[i + 1];
     if (row.kind === "file") {
@@ -1718,7 +1716,7 @@ function checkNav(
   return rows;
 }
 
-describe("navRowsOf / stepNav (DP5 keyboard walk) — boundary table", () => {
+describe("navRowsOf / stepNav (keyboard walk) — boundary table", () => {
   // One tree with every boundary: a "/" row with root files, a
   // top-level folder, a nested run, a collapsed folder, a deepest leaf,
   // a second zone. Collapsed: `a/b/c` (the run) in unstaged.
@@ -1814,7 +1812,7 @@ describe("navRowsOf / stepNav (DP5 keyboard walk) — boundary table", () => {
     expect(checkNav([zoneRows("staged", [])], "empty")).toEqual([]);
   });
 
-  it("Space on a file row re-selects it rather than falling through to a scroll (round 4 finding 2)", () => {
+  it("Space on a file row re-selects it rather than falling through to a scroll", () => {
     const file = at("staged:root.md");
     expect(detailKeyAction(rows, cursorOf(file), railKey(" "))).toEqual({
       kind: "select",
@@ -1835,7 +1833,7 @@ describe("navRowsOf / stepNav (DP5 keyboard walk) — boundary table", () => {
     );
   });
 
-  it("Left/Right with no cursor do nothing; Up/Down/Home/End still land on an end (round 4 finding 3)", () => {
+  it("Left/Right with no cursor do nothing; Up/Down/Home/End still land on an end", () => {
     expect(detailKeyAction(rows, null, railKey("ArrowLeft"))).toEqual({ kind: "consume" });
     expect(detailKeyAction(rows, null, railKey("ArrowRight"))).toEqual({ kind: "consume" });
     const first = detailKeyAction(rows, null, railKey("ArrowDown"));
@@ -1861,7 +1859,7 @@ describe("navRowsOf / stepNav (DP5 keyboard walk) — boundary table", () => {
   });
 });
 
-describe("zoneFolderPaths (git-hierarchical-file-tree CR, DP1)", () => {
+describe("zoneFolderPaths", () => {
   const staged = [
     change("src/a.ts"),
     change("src/b.ts"),
@@ -1886,13 +1884,12 @@ describe("zoneFolderPaths (git-hierarchical-file-tree CR, DP1)", () => {
     expect(zoneFolderPaths(zone, "src")).toEqual(["src/a.ts"]);
   });
 
-  it("gives the repo-root row the WHOLE ZONE, recursively (B2)", () => {
-    // Reversed by CR-2026-09-16-git-pane-sweep-and-staged-reset (B2).
-    // The previous CR kept "/" to root-level files on the reasoning that
-    // its row sits beside the top-level folders rather than above them.
-    // The owner reported that as a bug: the button reads "Stage all
-    // files…" and staging a fraction is worse than offering nothing,
-    // because the count drops and the sweep looks done.
+  it("gives the repo-root row the WHOLE ZONE, recursively", () => {
+    // A reversal. "/" used to be kept to root-level files on the
+    // reasoning that its row sits beside the top-level folders rather
+    // than above them. That was reported as a bug: the button reads
+    // "Stage all files…" and staging a fraction is worse than offering
+    // nothing, because the count drops and the sweep looks done.
     //
     // Measured pre-fix on this same fixture: `["root.md"]` alone.
     // Order here is the ZONE LIST's, since this is the linear scan; the
@@ -1921,7 +1918,7 @@ describe("zoneFolderPaths (git-hierarchical-file-tree CR, DP1)", () => {
     expect(zoneFolderPaths(staged, "src")).not.toContain("src/deep/z.ts");
   });
 
-  it("resolves a compressed row to the run's deepest node (DP3)", () => {
+  it("resolves a compressed row to the run's deepest node", () => {
     const zone = [
       change("kb/crs/CR-x/plan.md"),
       change("kb/crs/CR-x/notes/a.md"),
@@ -1952,7 +1949,7 @@ describe("zoneFolderPaths (git-hierarchical-file-tree CR, DP1)", () => {
     ]);
   });
 
-  it("does NOT emit a copy's source — review round 1 finding 3", () => {
+  it("does NOT emit a copy's source", () => {
     // With status.renames=copies a staged C record's origPath names the
     // still-existing SOURCE. Submitting it would unstage the source's
     // own independent staged changes from another folder's button.
@@ -1970,7 +1967,7 @@ describe("zoneFolderPaths (git-hierarchical-file-tree CR, DP1)", () => {
   });
 });
 
-describe("stepUnifiedRow (git-history-inline-files CR)", () => {
+describe("stepUnifiedRow", () => {
   const shas = ["aaa", "bbb", "ccc"];
 
   it("walks from the uncommitted row into the commits and back", () => {
@@ -1989,7 +1986,7 @@ describe("stepUnifiedRow (git-history-inline-files CR)", () => {
     expect(stepUnifiedRow(shas, null, "end")).toBe("ccc");
   });
 
-  it("treats a vanished sha as the uncommitted row — the DP4 fallback", () => {
+  it("treats a vanished sha as the uncommitted row — the fallback", () => {
     expect(stepUnifiedRow(shas, "gone", "down")).toBe("aaa");
     expect(stepUnifiedRow(shas, "gone", "up")).toBeNull();
   });
@@ -2013,7 +2010,7 @@ describe("sameRow", () => {
   });
 });
 
-describe("vaultRelativePath (git-row-open-delete-icons CR)", () => {
+describe("vaultRelativePath", () => {
   it("passes the row path through when the repo IS the vault", () => {
     expect(vaultRelativePath("/Users/x/vault", "/Users/x/vault", "a.md")).toBe(
       "a.md"
@@ -2066,16 +2063,16 @@ describe("vaultRelativePath (git-row-open-delete-icons CR)", () => {
   });
 
   it("maps a `.obsidian/` path like any other — indexing is not its job", () => {
-    // CR-2026-09-14-git-ops-outside-vault. The bug it fixes looked like a
-    // mapping failure ("says the files are not in the vault") but is not
-    // one: with repo === vault these paths map fine, and always did.
-    // What changed underneath was Obsidian's FILE INDEX — disabling
-    // `show-hidden-files` removed `.obsidian/**` from it, so
-    // `getAbstractFileByPath` started returning null for a path this
-    // function still resolves. That gap is exactly why the view now
-    // treats a null TFile, not a null here, as the mechanism switch.
-    // This function's contract is unchanged; pinning the case keeps a
-    // future reader from "fixing" it in the wrong place.
+    // The bug this pins looked like a mapping failure ("says the files
+    // are not in the vault") but is not one: with repo === vault these
+    // paths map fine, and always did. What changed underneath was
+    // Obsidian's FILE INDEX — disabling `show-hidden-files` removed
+    // `.obsidian/**` from it, so `getAbstractFileByPath` started
+    // returning null for a path this function still resolves. That gap
+    // is exactly why the view now treats a null TFile, not a null here,
+    // as the mechanism switch. This function's contract is unchanged;
+    // pinning the case keeps a future reader from "fixing" it in the
+    // wrong place.
     expect(
       vaultRelativePath(
         "/Users/x/vault",
@@ -2094,13 +2091,12 @@ describe("vaultRelativePath (git-row-open-delete-icons CR)", () => {
 });
 
 describe("vaultRelativePath — vault nested inside a larger repo", () => {
-  // CR-2026-09-14-git-ops-outside-vault, review round 2 finding 1. This
-  // branch was MISSING while its inverse (repoRelativePath) had it, so
-  // every indexed note in a monorepo vault mapped to null and was
-  // treated as unindexed: Open left Obsidian and Remove bypassed the
-  // vault trash policy. The layout is not exotic — it is what
-  // `git rev-parse --show-toplevel` resolves whenever the vault folder
-  // is not itself a repo root.
+  // This branch was MISSING while its inverse (repoRelativePath) had it, so
+  // every indexed note in a monorepo vault mapped to null and was treated
+  // as unindexed: Open left Obsidian and Remove bypassed the vault trash
+  // policy. The layout is not exotic — it is what `git rev-parse
+  // --show-toplevel` resolves whenever the vault folder is not itself a
+  // repo root.
   it("strips the vault's prefix from a row under it", () => {
     expect(vaultRelativePath("/repo/vault", "/repo", "vault/a.md")).toBe(
       "a.md"
@@ -2163,8 +2159,8 @@ describe("vaultRelativePath — vault nested inside a larger repo", () => {
 describe("vaultRelativePath ↔ repoRelativePath round-trip", () => {
   // The symmetry obligation, asserted rather than commented: the two
   // functions are inverses, and a layout handled by one and not the
-  // other is a silent mis-classification. That asymmetry is exactly what
-  // CR-2026-09-14-git-ops-outside-vault's review round 2 found.
+  // other is a silent mis-classification. That asymmetry is exactly
+  // what left the nested-vault layout above unmapped.
   const layouts: {
     name: string;
     vault: string;
@@ -2206,14 +2202,13 @@ describe("vaultRelativePath ↔ repoRelativePath round-trip", () => {
   it("degrades to null for a vault opened through a symlinked path", () => {
     // Git reports the RESOLVED worktree root; the adapter reports the
     // vault as OPENED. This is pure string comparison, so the two never
-    // meet and every row maps to null. What that COSTS changed under
-    // CR-2026-09-14-git-ops-outside-vault: a null no longer removes any
-    // control (row actions no longer consult the vault), it only forces
-    // the view's mechanism switch down its Electron `shell` branch — so
-    // rows still open, by the OS rather than in a tab. The behavior
-    // roadmap/git-pane.md records ("Symlinked vault-root path mapping");
-    // the fix — realpath both roots — belongs in the view, and this test
-    // pins the pure function's contract until then.
+    // meet and every row maps to null. What that COSTS has changed: a
+    // null no longer removes any control (row actions no longer consult
+    // the vault), it only forces the view's mechanism switch down its
+    // Electron `shell` branch — so rows still open, by the OS rather
+    // than in a tab. This is a known limitation; the fix — realpath both
+    // roots — belongs in the view, and this test pins the pure
+    // function's contract until then.
     expect(
       vaultRelativePath("/Users/x/vault", "/Volumes/data/vault", "a.md")
     ).toBeNull();

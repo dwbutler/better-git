@@ -11,10 +11,10 @@ export function normalizePath(path: string): string {
 
 /**
  * Records the icon on the element instead of rendering an SVG. The real
- * `setIcon` injects `lucide-<name>`; a no-op cannot tell a test whether a
- * control wears the glyph its face function chose, and CR-2026-08-19
- * turns on exactly that (a save/diskette glyph in both persistence
- * states). Read it back with `iconOf`.
+ * `setIcon` injects `lucide-<name>`; a no-op cannot tell a test whether
+ * a control wears the glyph its face function chose, and some tests turn
+ * on exactly that (a save/diskette glyph in both persistence states).
+ * Read it back with `iconOf`.
  */
 export function setIcon(el: unknown, icon?: string): void {
   if (el && typeof el === "object") {
@@ -57,8 +57,8 @@ const ALL_ASCII_DIGITS = /^#\d+$/;
  * - **It does not validate frontmatter members** against the tag charset
  *   (`FT`) or the all-numeric floor (`nO`). Real `getAllTags` applies
  *   neither; `iO` validity belongs to `getTags()`, the vault-wide corpus.
- *   R6-3: modelling a function Obsidian does not have is what let R6-1
- *   and R6-2 through — the test asserting "identical to getAllTags"
+ *   Modelling a function Obsidian does not have is what once let two
+ *   real bugs through — the test asserting "identical to getAllTags"
  *   pinned agreement with a fiction, so it could not fail.
  * - **It does not accept numbers.** `GT` keeps `typeof === "string"`
  *   members only, so `tags: [42]` and `tags: 42` index nothing.
@@ -157,7 +157,7 @@ export class Menu {
    *  because the keyboard entrance (Menu key / Shift+F10) has no mouse
    *  event to open from. Recorded rather than ignored: "did a menu
    *  actually open?" is the assertion behind the collided staged
-   *  deletion's refusal (tests/git/row-actions.test.ts). */
+   *  deletion's refusal (tests/row-actions.test.ts). */
   shownAt: { x: number; y: number }[] = [];
 
   showAtPosition(pos: { x: number; y: number }): void {
@@ -213,11 +213,11 @@ class FakeEventTarget {
  * Obsidian's `Component`: the lifecycle unit `MarkdownRenderer.render`
  * takes so post-processor children unload with their owner. Modeled
  * because the jobs dashboard scopes each render pass's renderers under a
- * per-pass child it swaps out on the next pass (CR-2026-09-04, DP2 items
- * 4/6) — the property under test is "N re-renders leave ONE live scope,
- * not N", which needs a faithful load/unload/addChild/removeChild.
- * `ItemView` extends it, as in Obsidian, so the disposer mechanics the
- * views already rely on live here unchanged.
+ * per-pass child it swaps out on the next pass — the property under test
+ * is "N re-renders leave ONE live scope, not N", which needs a faithful
+ * load/unload/addChild/removeChild. `ItemView` extends it, as in
+ * Obsidian, so the disposer mechanics the views already rely on live
+ * here unchanged.
  */
 export class Component {
   /** Whether `load()` has run and `unload()` has not — Obsidian's
@@ -275,7 +275,7 @@ export class Component {
    * how to unbind it, so unloading the component removes the listener. Modeled
    * faithfully because the planner's link wiring relies on exactly this — the
    * click/auxclick handlers must go on `contentEl` at open and come off at
-   * close (CR-2026-08-12-planner-focus-links-clickable).
+   * close.
    */
   registerDomEvent(
     el: { addEventListener: (t: string, h: (e: unknown) => void) => void; removeEventListener: (t: string, h: (e: unknown) => void) => void },
@@ -320,9 +320,7 @@ export class ItemView extends Component {
    * `containerEl.children[1]` — index 0 is the view header, index 1 the
    * content — so the fake mirrors that shape: two children, the second
    * being `contentEl`. Without it a view whose `onOpen` renders into
-   * `containerEl.children[1]` cannot be driven headless at all (the CR
-   * board's in-flight lens, CR-2026-08-15-cr-board-in-flight-lens
-   * round 4 finding 6).
+   * `containerEl.children[1]` cannot be driven headless at all.
    */
   containerEl = new FakeEl();
 
@@ -359,10 +357,9 @@ export class ItemView extends Component {
 
 /**
  * Fake element tree — enough of Obsidian's augmented HTMLElement for the
- * wizard's render path to run headless (CR-2026-07-28 decision 6: the
- * wizard state machine is tested by driving the REAL renders and
- * clicking the REAL buttons, after four review rounds showed pure-
- * function tests don't constrain the call sites).
+ * wizard's render path to run headless (the wizard state machine is
+ * tested by driving the REAL renders and clicking the REAL buttons,
+ * because pure-function tests proved not to constrain the call sites).
  *
  * Tests assert on `allText()` — what the user would actually read —
  * rather than on private step state.
@@ -397,7 +394,7 @@ export class FakeEl {
   /** Obsidian's `setCssProps`: custom properties in bulk, recorded the
    *  same way `style.setProperty` records one (the git pane's rows carry
    *  their tree depth as `--dgit-depth`, so renderRow cannot run on a
-   *  FakeEl without it — tests/git/open-button-render.test.ts). */
+   *  FakeEl without it — tests/open-button-render.test.ts). */
   setCssProps(props: Record<string, string>): void {
     for (const [name, value] of Object.entries(props)) {
       this.style.setProperty(name, value);
@@ -517,7 +514,7 @@ export class FakeEl {
    * Remove a previously registered listener, matched by identity like the DOM.
    * Present so a torn-down `registerDomEvent` listener (see the mock ItemView)
    * genuinely stops firing on `dispatch` — the lifecycle the planner's link
-   * wiring depends on (CR-2026-08-12-planner-focus-links-clickable).
+   * wiring depends on.
    */
   removeEventListener(type: string, handler: (event: unknown) => void): void {
     const list = this.handlers[type];
@@ -535,7 +532,7 @@ export class FakeEl {
   dispatch(
     type: string,
     // Both no-ops by default, so a handler that guards its own bubbling
-    // (the filter row's unpin button, CR-2026-09-09) does not crash a
+    // (the filter row's unpin button) does not crash a
     // test that did not think to supply one. FakeEl does not model
     // bubbling at all — a click here reaches only THIS element's own
     // handlers — so `stopPropagation` is a shape, not a behavior, and a
@@ -553,8 +550,7 @@ export class FakeEl {
    * `Element.closest` subset for the link resolver: walk self-then-ancestors
    * for the first node matching a `tag.class[.class]` selector (e.g.
    * `a.internal-link`). Enough for `internalLinkTextOf` to find the anchor a
-   * click landed inside, so the REAL resolver runs against the fake tree
-   * (CR-2026-08-12-planner-focus-links-clickable).
+   * click landed inside, so the REAL resolver runs against the fake tree.
    */
   closest(selector: string): FakeEl | null {
     const parts = selector.split(".");
@@ -625,7 +621,7 @@ export class FakeEl {
    * Every `<a href>` in this subtree, including inside Setting rows.
    * Tests assert on this rather than on URL text: a URL the user has to
    * retype is not a link, and text-only assertions cannot tell the
-   * difference (review round 1).
+   * difference.
    */
   links(): { text: string; href: string }[] {
     const out: { text: string; href: string }[] = [];
@@ -652,7 +648,7 @@ export class FakeEl {
   }
 
   /** Obsidian's HTMLElement extensions. The voice step hides its output
-   *  pane until an install starts (CR-2026-07-18-voice-conversation);
+   *  pane until an install starts;
    *  without these the real render path throws instead of rendering. */
   hidden = false;
 
@@ -885,8 +881,8 @@ export class Modal {
    * NOT idempotent: a second `close()` fires `onClose()` again. Both
    * properties matter. A stub that merely set a flag made every
    * modal-lifecycle path untestable, which is how a re-entrancy defect
-   * reached review in `divergent-affirmations/seed-picker.ts`
-   * (CR-2026-09-14 round 1).
+   * in `divergent-affirmations/seed-picker.ts` got as far as code
+   * review.
    *
    * Verified against Obsidian 1.13.7's own `close()`, which pops the scope,
    * detaches, then calls `onClose()` with no already-closed guard.
@@ -916,7 +912,7 @@ export const Keymap = {
 
 export class Notice {
   /** Messages raised since the last `Notice.clear()`. Recorded so tests can
-   *  assert on user-facing text (unresolved chat links, CR-2026-07-22). */
+   *  assert on user-facing text (unresolved chat links). */
   static messages: string[] = [];
   static clear(): void {
     Notice.messages = [];
@@ -1090,12 +1086,11 @@ export class FileSystemAdapter {
 }
 
 /**
- * Minimal Plugin base so a composition root can be instantiated in tests.
- * Added for the affirmations plugin's reminder scheduling
- * (CR-2026-08-04-affirmations-plugin, round-3 review): the tick/manual-pick
- * serialization and the persist-before-fallible-read policy live on the
- * Plugin subclass, so they cannot be exercised through the pure modules
- * alone.
+ * Minimal Plugin base so a composition root can be instantiated in
+ * tests. Added for the affirmations plugin's reminder scheduling: the
+ * tick/manual-pick serialization and the persist-before-fallible-read
+ * policy live on the Plugin subclass, so they cannot be exercised
+ * through the pure modules alone.
  *
  * `data` stands in for data.json — `saveData` records every write so a test
  * can assert what would have reached disk at the moment a read rejected.
@@ -1162,7 +1157,7 @@ export class PluginSettingTab {
   }
 }
 /** `isWin` is stated FALSE rather than left undefined: the vault-root
- *  prompt fragment branches on it (D14's Windows syntax), and a missing
+ *  prompt fragment branches on it (its Windows syntax), and a missing
  *  field would make the POSIX default an accident of falsiness instead
  *  of a modelled platform. */
 export const Platform = { isDesktopApp: true, isWin: false };
@@ -1202,13 +1197,12 @@ export function createFragment(): FakeEl {
   createFragment;
 
 /**
- * `requestUrl` — Obsidian's CORS-free HTTP, and the only way the Telegram
- * file host can be reached from the renderer
- * (CR-2026-08-11-telegram-inbound-voice-stt, DP6). Tests script it with
- * `setRequestUrlHandler` so the PRODUCTION binary transport can be driven
- * for real instead of only through its injected fake — which is exactly
- * the gap that let a CORS-blocked `fetch` ship through eight review
- * rounds.
+ * `requestUrl` — Obsidian's CORS-free HTTP, and the only way the
+ * Telegram file host can be reached from the renderer. Tests script it
+ * with `setRequestUrlHandler` so the PRODUCTION binary transport can be
+ * driven for real instead of only through its injected fake — which is
+ * exactly the gap that let a CORS-blocked `fetch` ship through repeated
+ * review.
  *
  * Unhandled by default: a test that reaches the network without saying so
  * should fail loudly rather than silently get an empty 200.

@@ -4,8 +4,7 @@
    Prepended to BOTH plugins' stylesheets at build time (see
    esbuild.config.mjs / build.sh) so any token shared by the Planner and
    Chat plugins has a single source of truth and cannot drift between the
-   two independently-shipped styles.css files
-   (CR-2026-07-18-extract-planner-plugin, D4).
+   two independently-shipped styles.css files.
 
    Currently intentionally minimal: the two components share no custom
    properties today — both build on Obsidian's own theme variables
@@ -49,20 +48,18 @@
   color: var(--text-success);
 }
 
-/* One top bar (git-history-inline-files CR): the commit-list toggle on
-   the left, repo state — counts, Push, live, branch — grouped
-   immediately after it (CR-2026-09-11-git-pane-affordances, DP3: the
-   state used to right-align with `margin-left: auto`; the owner wants
-   it beside the toggle). The toggle wears chat's history glyph (DP6)
-   and lights accent while the list is showing, as chat's session
-   button does.
+/* One top bar: the commit-list toggle on the left, repo state —
+   counts, Push, live, branch — grouped immediately after it (the
+   state used to right-align with `margin-left: auto`; it reads better
+   beside the toggle). The toggle wears chat's history glyph and lights
+   accent while the list is showing, as chat's session button does.
 
    No truncation, wrapping, or drop-out rule here, deliberately: the
    header spans the WHOLE pane above all three rails, not the
    180px-floored list rail, so it never reaches a width that needs one
-   (DP3 — the question that asked what gives when it is crowded was
-   withdrawn on that ground). A future layout that does put it under
-   pressure should measure and decide, not inherit machinery from here. */
+   (which is why "what gives when it is crowded" was never decided). A
+   future layout that does put it under pressure should measure and
+   decide, not inherit machinery from here. */
 .dgit-list-toggle {
   flex: none;
 }
@@ -117,16 +114,16 @@
   min-height: 0;
 }
 
-/* Three rails (git-history-inline-files CR): [commit list] | [detail] |
-   [diff]. Rail widths are set inline by the view (draggable dividers,
-   persisted per vault). The max-width safety nets cap each fixed rail
-   under half the pane minus half a diff strip, so however wide the two
-   persisted widths, a usable diff and both dividers stay reachable and
-   a wide width can always be dragged back. */
+/* Three rails: [commit list] | [detail] | [diff]. Rail widths are set
+   inline by the view (draggable dividers, persisted per vault). The
+   max-width safety nets cap each fixed rail under half the pane minus
+   half a diff strip, so however wide the two persisted widths, a usable
+   diff and both dividers stay reachable and a wide width can always be
+   dragged back. */
 .dgit-sidebar {
   flex: 0 0 auto;
   max-width: calc(50% - 80px);
-  /* Collapsed by default (DP6): the class on the pane, not a re-render,
+  /* Collapsed by default: the class on the pane, not a re-render,
      is what shows the rail — and its divider hides with it, so no
      orphan splitter drags a hidden pane. */
   display: none;
@@ -153,18 +150,16 @@
   outline: none;
 }
 
-/* The row under the keyboard CURSOR — a file or, since the
-   git-hierarchical-file-tree CR's DP5, a folder — shows the same
-   accent bar the list rail's rows do, so the walk is visible. The
+/* The row under the keyboard CURSOR — a file or a folder — shows the
+   same accent bar the list rail's rows do, so the walk is visible. The
    cursor is distinct from the file selection (is-selected, which keeps
    its background and drives the diff): a cursor on a folder leaves the
    selected file's background in place and moves only the bar.
 
-   The bar paints ALWAYS, not only while the rail holds focus
-   (CR-2026-09-11-git-pane-affordances, DP1): a file cursor could fall
-   back on its selected-row background when the rail lost focus, but a
-   folder cursor has no second indicator, so one click outside the pane
-   lost the position entirely (the tree CR's D2-F8). Two states, one
+   The bar paints ALWAYS, not only while the rail holds focus: a file
+   cursor could fall back on its selected-row background when the rail
+   lost focus, but a folder cursor has no second indicator, so one
+   click outside the pane lost the position entirely. Two states, one
    visual language: DIMMED while the rail is unfocused, full-strength
    while it is focused — so "where the keyboard is" and "the keyboard
    is live here" stay separable, and a user can tell whether typing
@@ -211,16 +206,15 @@
   display: block;
 }
 
-/* Folder rows of the hierarchical tree (git-hierarchical-file-tree CR):
-   the view sets --dgit-depth per row and the padding steps 14px per
-   level, on folder and file rows alike, so a folder's chevron and its
-   children's badges line up one level apart. Labels wrap rather than
-   ellipsize: a compressed run (`a/b/c`, DP3) is the row's whole point
-   and must stay readable. (An rtl left-ellipsis trick was rejected —
-   bidi reorders dotfolder names like .obsidian/plugins.) A flex row
-   since the git-history-inline-files CR, so the row can carry its
-   zone-scoped stage/unstage button (DP5); the button stays visible like
-   the per-file ones — hover-reveal is hostile to touch. The whole row
+/* Folder rows of the hierarchical tree: the view sets --dgit-depth per
+   row and the padding steps 14px per level, on folder and file rows
+   alike, so a folder's chevron and its children's badges line up one
+   level apart. Labels wrap rather than ellipsize: a compressed run
+   (`a/b/c`) is the row's whole point and must stay readable. (An rtl
+   left-ellipsis trick was rejected — bidi reorders dotfolder names
+   like .obsidian/plugins.) A flex row, so the row can carry its
+   zone-scoped stage/unstage button; the button stays visible like the
+   per-file ones — hover-reveal is hostile to touch. The whole row
    toggles the folder, so it reads as clickable. */
 .dgit-folder {
   display: flex;
@@ -265,7 +259,7 @@
 }
 
 /* Staged is its own zone, set off by a neutral gray fill and a hard
-   divider below it (owner field feedback: green read as added/success
+   divider below it (field feedback: green read as added/success
    and clashed with the diff's own green; gray is neutral). The
    secondary background is theme-driven, so it holds in light and dark. */
 .dgit-section--staged {
@@ -280,10 +274,9 @@
   color: var(--text-muted);
 }
 
-/* Commit bar — lives inside the staged zone, above the staged files
-   (DP1 of the git-history-inline-files CR), and renders only when ≥1
-   file is staged; with an empty index the zone shows the hint instead
-   (CR-2026-07-22-git-commit-push layout addendum). */
+/* Commit bar — lives inside the staged zone, above the staged files,
+   and renders only when ≥1 file is staged; with an empty index the
+   zone shows the hint instead. */
 .dgit-commit {
   display: flex;
   flex-direction: column;
@@ -323,10 +316,9 @@
    document's scroll extent (5003px measured for 200 rows in a 213px
    viewport), and a Tab onto a deep row's button scrolls the whole
    window off-screen while the rail's own scroller never moves, so the
-   button is never revealed (CR-2026-09-11-git-pane-affordances review
-   round 2 finding 1). tests/git/styles.test.ts pins this pairing. No
+   button is never revealed. tests/styles.test.ts pins this pairing. No
    z-index, so no stacking context: the inset cursor bar, the selected
-   background and the DP4 tint are untouched. */
+   background and the stage/unstage preview tint are untouched. */
 .dgit-row {
   position: relative;
   display: flex;
@@ -346,16 +338,16 @@
   color: var(--text-accent);
 }
 
-/* DP4 hover/focus preview (git-hierarchical-file-tree CR): while a
-   stage/unstage button is hovered or keyboard-focused, the view puts
-   the action's class on exactly the rows that click will submit — a
-   file's own row, or a folder's whole painted subtree within its zone
-   (file rows and nested folder rows alike). The tint is the button's
-   own accent at background strength: the mock's `.act.plus` was
-   --text-success and `.act.minus` --text-error, so stage previews
-   green and unstage red, using the same rgb triplets the badges and
-   diff lines already build on. Declared AFTER the hover/selected rules
-   so the preview wins while it is showing. */
+/* Stage/unstage hover/focus preview: while a stage/unstage button is
+   hovered or keyboard-focused, the view puts the action's class on
+   exactly the rows that click will submit — a file's own row, or a
+   folder's whole painted subtree within its zone (file rows and nested
+   folder rows alike). The tint is the button's own accent at background
+   strength: the mock's `.act.plus` was --text-success and `.act.minus`
+   --text-error, so stage previews green and unstage red, using the same
+   rgb triplets the badges and diff lines already build on. Declared
+   AFTER the hover/selected rules so the preview wins while it is
+   showing. */
 .dgit-action--stage:hover,
 .dgit-action--stage:focus-visible {
   color: var(--text-success);
@@ -437,14 +429,13 @@
   height: 14px;
 }
 
-/* The per-row "Open note" button (CR-2026-09-11-git-pane-affordances,
-   DP2), surfacing the context menu's own action. Revealed on row hover
-   or its own keyboard focus, NOT at rest — unlike the stage buttons,
-   which stay visible: re-measured at the 180px rail floor, a file row
-   spends ~70px before its label and 14px more per depth, leaving the
-   filename ~54px at depth 4, and a second resting icon would halve
-   that while `.dgit-path` ellipsized it silently rather than visibly
-   breaking.
+/* The per-row "Open note" button, surfacing the context menu's own
+   action. Revealed on row hover or its own keyboard focus, NOT at rest
+   — unlike the stage buttons, which stay visible: re-measured at the
+   180px rail floor, a file row spends ~70px before its label and 14px
+   more per depth, leaving the filename ~54px at depth 4, and a second
+   resting icon would halve that while `.dgit-path` ellipsized it
+   silently rather than visibly breaking.
 
    Hidden at rest by taking it OUT OF FLOW, not by display:none — a
    display:none button leaves the Tab order, and focus is how the
@@ -458,18 +449,18 @@
    scrolls with the row, and focusing it scrolls the rail's own
    scroller — measured: Tab onto a deep row's button gives the rail
    scrollTop 3662 and the window scrollY 0, with the button revealed
-   inside the rail's viewport (review round 2 finding 1 was the same
-   rule WITHOUT the positioned row: window scrolled 3662, rail 0).
+   inside the rail's viewport (WITHOUT the positioned row, the same Tab
+   scrolled the window 3662 and the rail 0).
    On hover or :focus-visible it returns to flow (static) and the label
    yields ~24px to it. The context menu remains the always-available
-   route, touch included. No preview tint: it stages nothing (DP4 is
-   the stage buttons' alone).
+   route, touch included. No preview tint: it stages nothing (the
+   preview is the stage buttons' alone).
 
-   Commit-detail rows carry the same button (DP6). They are `.dgit-row`s
-   too (`.dgit-hist-file` adds nothing of its own), so the positioned
-   host above is already theirs and their scroller,
+   Commit-detail rows carry the same button. They are `.dgit-row`s too
+   (`.dgit-hist-file` adds nothing of its own), so the positioned host
+   above is already theirs and their scroller,
    `.dgit-hist-files-scroll`, is the one a Tab onto a deep button moves
-   — tests/git/open-button-layout.test.ts measures both rails. */
+   — tests/open-button-layout.test.ts measures both rails. */
 .dgit-open {
   position: absolute;
   opacity: 0;
@@ -509,10 +500,9 @@
   color: var(--text-normal);
 }
 
-/* The diff pane's "Open note" button (git-pane-affordances CR, DP2):
-   always visible — this header has room — beside the path it names.
-   Centered rather than on the header's baseline, which a glyph has
-   none of. */
+/* The diff pane's "Open note" button: always visible — this header has
+   room — beside the path it names. Centered rather than on the header's
+   baseline, which a glyph has none of. */
 .dgit-diff-open {
   align-self: center;
 }
@@ -551,10 +541,10 @@
   color: var(--text-muted);
 }
 
-/* Word-level highlighting (git-word-diff CR): the stretch of a paired
-   line that actually changed, in a roughly 3× stronger tint of the
-   line's own color. The removed word reads at full contrast — the line
-   around it is muted, and the word is the thing to read. */
+/* Word-level highlighting: the stretch of a paired line that actually
+   changed, in a roughly 3× stronger tint of the line's own color. The
+   removed word reads at full contrast — the line around it is muted,
+   and the word is the thing to read. */
 .dgit-word--add {
   background: rgba(var(--color-green-rgb), 0.35);
   border-radius: 2px;
@@ -593,10 +583,10 @@
   overflow-wrap: anywhere;
 }
 
-/* The unified list (git-history-inline-files CR): the uncommitted row
-   pinned on top, the commits below, one scroller owning the whole rail
-   — the detail moved to its own rail, so nothing shrinks the list and
-   the keyboard walk never moves the ground under the cursor. */
+/* The unified list: the uncommitted row pinned on top, the commits
+   below, one scroller owning the whole rail — the detail moved to its
+   own rail, so nothing shrinks the list and the keyboard walk never
+   moves the ground under the cursor. */
 .dgit-hist-commits {
   flex: 1 1 auto;
   min-height: 0;
@@ -674,7 +664,7 @@
   min-width: 0;
 }
 
-/* Unpushed marker (D3): a small accent dot before the subject. */
+/* Unpushed marker: a small accent dot before the subject. */
 .dgit-hist-unpushed {
   flex: none;
   width: 6px;
@@ -709,10 +699,10 @@
   color: var(--text-faint);
 }
 
-/* Commit detail in the detail rail (git-history-inline-files CR, DP1):
-   the full message on TOP — what this is — with the file list filling
-   the rest and scrolling on its own, so a 40-file commit and a long
-   message still can never squeeze each other. */
+/* Commit detail in the detail rail: the full message on TOP — what this
+   is — with the file list filling the rest and scrolling on its own, so
+   a 40-file commit and a long message still can never squeeze each
+   other. */
 .dgit-hist-files {
   flex: 1 1 auto;
   min-height: 3.4em;

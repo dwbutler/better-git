@@ -1,6 +1,5 @@
 /**
- * Pure halves of the git plugin's Review seam
- * (CR-2026-08-03-session-review-autocommit): numstat parsing, the
+ * Pure halves of the git plugin's Review seam: numstat parsing, the
  * vault→repo path mapping, and the commit-message prefill rule. The
  * public methods on the plugin class (`main.ts`) compose these with the
  * hardened runner; nothing here touches Node or Obsidian.
@@ -67,8 +66,7 @@ export function parseZList(stdout: string): string[] {
  *
  * THE TWO MUST STAY SYMMETRIC — a layout handled here and not there (or
  * the reverse) is a silent mis-classification, not a missing feature;
- * see `vaultRelativePath`'s comment for the bug that cost
- * (CR-2026-09-14-git-ops-outside-vault).
+ * see `vaultRelativePath`'s comment for the bug this once caused.
  */
 export function repoRelativePath(
   vaultBase: string | null,
@@ -125,12 +123,11 @@ export function mapToRepo(
 }
 
 /**
- * Which of a requested path set `mapToRepo` failed to place in the repo
- * (CR-2026-09-14-git-ops-outside-vault). `mapToRepo` returns only its
- * successes, so a caller that just looks at the result cannot tell an
- * empty answer from an empty request, nor a full mapping from a partial
- * one — which is exactly how `stagePaths()` came to return `{ok: true}`
- * after staging nothing.
+ * Which of a requested path set `mapToRepo` failed to place in the repo.
+ * `mapToRepo` returns only its successes, so a caller that just looks at
+ * the result cannot tell an empty answer from an empty request, nor a
+ * full mapping from a partial one — which is exactly how `stagePaths()`
+ * came to return `{ok: true}` after staging nothing.
  *
  * "Simply not this repo's dirt" is the right disposition for the numstat
  * read, which is reporting; it is the wrong one for staging, which is
@@ -147,11 +144,10 @@ export function unmappedPaths(
 }
 
 /**
- * The commit-message prefill rule (plan §2, amended by
- * CR-2026-08-13-session-commit-walk code review round 4, finding 3): a
- * pending message populates an EMPTY box, or REPLACES the last prefill
- * this pane itself applied while the draft still matches it
- * byte-for-byte — i.e. the user has not touched it. Text the user typed
+ * The commit-message prefill rule: a pending message populates an
+ * EMPTY box, or REPLACES the last prefill this pane itself applied while
+ * the draft still matches it byte-for-byte — i.e. the user has not
+ * touched it. Text the user typed
  * or edited is never clobbered, and in that case the pending message is
  * DISCARDED so a stale prefill can't pop into the box at some unrelated
  * later render.

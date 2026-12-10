@@ -146,9 +146,9 @@ describe("isUnbornHeadMessage", () => {
 
 /**
  * Integration against the real git binary (present on every dev machine
- * this desktop-only plugin targets). Regression for review R1 finding 1:
- * pathspecs glob by default, so staging `a[1].md` also staged `a1.md`
- * until the runner pinned GIT_LITERAL_PATHSPECS=1.
+ * this desktop-only plugin targets). Regression guard: pathspecs glob by
+ * default, so staging `a[1].md` also staged `a1.md` until the runner
+ * pinned GIT_LITERAL_PATHSPECS=1.
  */
 describe("GitRunner (real git)", () => {
   function scratchRepo(): string {
@@ -260,24 +260,22 @@ describe("GitRunner (real git)", () => {
 });
 
 /**
- * The staged-deletion restore, against the REAL git binary
- * (CR-2026-09-16-git-pane-sweep-and-staged-reset, test plan
- * "Integration — real repo fixtures"; review round 2, F2).
+ * The staged-deletion restore, against the REAL git binary.
  *
- * These cases were promised by the test plan and initially shipped
- * without them, on the belief that no real-git harness existed in
- * `tests/git/`. One does — `GitRunner (real git)` above, since
- * CR-2026-07-22 — so they run here beside it and reuse `scratchRepo()`.
+ * These cases were planned from the start and initially shipped without
+ * them, on the belief that no real-git harness existed in `tests/`. One
+ * does — `GitRunner (real git)` above — so they run here beside it and
+ * reuse `scratchRepo()`.
  *
  * WHY THIS MUST BE A REAL-GIT TEST RATHER THAN AN ARGV ASSERTION. What
  * is under test is what git DOES with those arguments: that the restore
  * leaves `git status` empty rather than moving the row to Changes, and —
  * the case that matters most — that on a RECREATED path it silently
  * overwrites the new file. No amount of argv-shape assertion can catch
- * the second, and it is precisely the blocker review round 1 found. The
- * destructive behaviour is pinned here as a CHARACTERISATION of git, so
- * that the guard in `menu.ts` can never be read as defending against a
- * hazard nobody demonstrated.
+ * the second, and it is precisely the data-loss bug the first guard was
+ * written for. The destructive behaviour is pinned here as a
+ * CHARACTERISATION of git, so that the guard in `menu.ts` can never be
+ * read as defending against a hazard nobody demonstrated.
  */
 describe("staged-deletion restore (real git)", () => {
   function committedRepo(files: Record<string, string>): string {
@@ -311,9 +309,9 @@ describe("staged-deletion restore (real git)", () => {
     execFileSync("git", ["status", "--porcelain"], { cwd: dir }).toString();
 
   it("restores a `git rm`'d file and leaves git status EMPTY", async () => {
-    // Test-plan case 1, and the measurement DP1's mechanism choice rests
-    // on: the row DISAPPEARS rather than moving to Changes, which is
-    // what makes "Reset changes" the honest label.
+    // Case 1, and the measurement the single-command mechanism rests on:
+    // the row DISAPPEARS rather than moving to Changes, which is what
+    // makes "Reset changes" the honest label.
     const dir = committedRepo({ "notes/a.md": "COMMITTED\n" });
     execFileSync("git", ["rm", "-q", "--", "notes/a.md"], { cwd: dir });
     expect(porcelain(dir)).toContain("D  notes/a.md");
@@ -327,8 +325,8 @@ describe("staged-deletion restore (real git)", () => {
   });
 
   it("does the same for a file under `.obsidian/`", async () => {
-    // Test-plan case 2. The acceptance path: `.obsidian/**` is ordinary
-    // repo dirt to git, and the restore never consults the vault, so
+    // Case 2. The acceptance path: `.obsidian/**` is ordinary repo dirt
+    // to git, and the restore never consults the vault, so
     // `show-hidden-files` cannot reach this at all. Asserted anyway,
     // because "the vault is irrelevant here" is the claim.
     const dir = committedRepo({ ".obsidian/app.json": '{"x":1}\n' });
@@ -346,10 +344,10 @@ describe("staged-deletion restore (real git)", () => {
   });
 
   it("a staged-only modification's reset stays a NO-OP and never unstages", async () => {
-    // Test-plan case 3: the narrowed contract must not leak. `resetArgs`
-    // restores from the INDEX, so on a row whose only change is staged
-    // there is nothing to restore and nothing to unstage — the staged
-    // edit survives verbatim. A "fix" that routed this through the
+    // Case 3: the narrowed contract must not leak. `resetArgs` restores
+    // from the INDEX, so on a row whose only change is staged there is
+    // nothing to restore and nothing to unstage — the staged edit
+    // survives verbatim. A "fix" that routed this through the
     // HEAD-sourced restore would silently unstage it, which is the
     // regression this pins.
     const dir = committedRepo({ "notes/a.md": "COMMITTED\n" });
@@ -366,8 +364,8 @@ describe("staged-deletion restore (real git)", () => {
   });
 
   /**
-   * The blocker, end to end (review round 1). Three claims, each
-   * measured rather than assumed.
+   * The recreation data loss, end to end. Three claims, each measured
+   * rather than assumed.
    */
   describe("when the deleted path has been RECREATED", () => {
     function recreated(): string {
@@ -480,14 +478,14 @@ describe("staged-deletion restore (real git)", () => {
 });
 
 /**
- * THE IGNORED RECREATION — review round 2's blocker, end to end.
+ * THE IGNORED RECREATION, end to end.
  *
- * Round 1 detected the collision from `status.untracked`, which is the
- * `?` row. This suite exists because git DOES NOT EMIT THAT ROW when the
- * recreated path is `.gitignore`d: `statusArgs()` runs
+ * The first guard detected the collision from `status.untracked`, which
+ * is the `?` row. This suite exists because git DOES NOT EMIT THAT ROW
+ * when the recreated path is `.gitignore`d: `statusArgs()` runs
  * `--untracked-files=all` and deliberately not `--ignored`, so the pane
- * saw the staged deletion alone, every one of the three re-checks passed,
- * and the restore overwrote a file that was never in git.
+ * saw the staged deletion alone, every one of the three re-checks
+ * passed, and the restore overwrote a file that was never in git.
  *
  * The fixture is THIS REPOSITORY'S OWN `.gitignore` SHAPE — `.obsidian/*`
  * with a negated exception, then the exception dropped — which is what
@@ -505,7 +503,7 @@ describe("staged deletion whose recreated path is IGNORED (real git)", () => {
   /**
    * A repo where `.obsidian/app.json` is committed under a negated
    * ignore rule, then untracked, then the negation is dropped and the
-   * file recreated locally. Exactly the reproduction in the review.
+   * file recreated locally. Exactly the bug's original reproduction.
    */
   function ignoredRecreation(): string {
     const dir = mkdtempSync(join(tmpdir(), "dgit-ignored-"));
@@ -565,8 +563,8 @@ describe("staged deletion whose recreated path is IGNORED (real git)", () => {
   }
 
   it("git emits the staged deletion and NO untracked row — the blind spot", async () => {
-    // Claim 1, and the reason round 1's guard could not see this. If a
-    // future git ever started emitting a `?` row for an ignored path
+    // Claim 1, and the reason a status-only guard could not see this. If
+    // a future git ever started emitting a `?` row for an ignored path
     // this test fails, and the second source could be revisited on
     // evidence rather than belief.
     const dir = ignoredRecreation();
@@ -582,12 +580,12 @@ describe("staged deletion whose recreated path is IGNORED (real git)", () => {
     ).not.toContain(".obsidian/app.json");
   });
 
-  it("the round-1 guard, on status ALONE, is blind to it", async () => {
-    // Claim 2 — the defect stated as a test. This is what shipped after
-    // round 1 and what round 2 found: pass only the status and the
-    // predicate says "safe" about a path the restore would destroy.
-    // Pinned deliberately, so nobody "simplifies" the probe away
-    // believing the status source covers this.
+  it("a guard on status ALONE is blind to it", async () => {
+    // Claim 2 — the defect stated as a test. This is what the first
+    // guard did: pass only the status and the predicate says "safe"
+    // about a path the restore would destroy. Pinned deliberately, so
+    // nobody "simplifies" the probe away believing the status source
+    // covers this.
     const dir = ignoredRecreation();
     const status = await paneStatus(new GitRunner(dir));
     const row = status.staged.find((c) => c.path === ".obsidian/app.json")!;
@@ -618,7 +616,7 @@ describe("staged deletion whose recreated path is IGNORED (real git)", () => {
   });
 
   it("THE FIX: the pane's pipeline detects the collision and withholds Reset", async () => {
-    // Claim 4 — the test that would have caught the blocker. The probe
+    // Claim 4 — the test that would have caught the bug. The probe
     // supplies what status cannot, and the menu goes empty.
     const dir = ignoredRecreation();
     const runner = new GitRunner(dir);
@@ -737,8 +735,8 @@ describe("staged deletion whose recreated path is IGNORED (real git)", () => {
     expect(probed.has("notes/a.md")).toBe(false);
     expect(probed.has("notes/a.md/inner.txt")).toBe(true);
     // Names the row's own path: the directory IS at the row's path, so
-    // that is what the user must move (round 5 changed the return from a
-    // boolean to the blocking path).
+    // that is what the user must move (the return was once a boolean; it
+    // is now the blocking path).
     expect(collidesWithProbe("notes/a.md", probed)).toBe("notes/a.md");
   });
 
@@ -868,20 +866,20 @@ describe("staged deletion whose recreated path is IGNORED (real git)", () => {
 });
 
 /**
- * THE EXECUTION-TIME GUARD, AGAINST REAL GIT (review round 3, blocker).
+ * THE EXECUTION-TIME GUARD, AGAINST REAL GIT.
  *
- * This is the test that would have caught round 3's finding, and it is
- * deliberately end-to-end: the REAL `GitView.runRestoreStagedDeletion`,
- * the REAL `SerialQueue`, the REAL `executeCapturedWrite`, and a REAL
- * `GitRunner` on a REAL repository on disk. Nothing about the collision
- * is hand-fed.
+ * This is the test that would have caught the stale-check window, and it
+ * is deliberately end-to-end: the REAL
+ * `GitView.runRestoreStagedDeletion`, the REAL `SerialQueue`, the REAL
+ * `executeCapturedWrite`, and a REAL `GitRunner` on a REAL repository on
+ * disk. Nothing about the collision is hand-fed.
  *
  * WHY IT CANNOT BE AN ARGV ASSERTION. The claim is "the file on disk
- * survives". Every argv-level test in `tests/git/row-actions.test.ts`
+ * survives". Every argv-level test in `tests/row-actions.test.ts`
  * asserts which strings reach a stub; only this one asserts that the
- * bytes the user wrote are still there afterwards. Rounds 1 and 2 both
- * shipped guards that passed their argv tests and left this window open,
- * which is exactly why the requirement is stated at the filesystem.
+ * bytes the user wrote are still there afterwards. The first two guards
+ * both passed their argv tests and left this window open, which is
+ * exactly why the requirement is stated at the filesystem.
  *
  * THE WINDOW, REPRODUCED FAITHFULLY. The file is recreated AFTER every
  * cached check has run and passed — the view's `status` and
@@ -926,7 +924,7 @@ describe("execution-time collision guard (real git)", () => {
   /**
    * A `GitView` with only the landing points this write touches, wired
    * to a real runner on `dir`. Technique matches
-   * `tests/git/row-actions.test.ts`; the queue and the capture guard are
+   * `tests/row-actions.test.ts`; the queue and the capture guard are
    * the real ones, because a fake queue would make the ordering claim
    * below vacuous.
    */
@@ -943,8 +941,8 @@ describe("execution-time collision guard (real git)", () => {
     bag.configGeneration = 0;
     bag.writes = queue;
     bag.scheduler = { trigger: () => undefined };
-    // `repoRoot` is what `fsOccupancy` joins the row path onto (review
-    // round 4). Production sets it in `reconfigure()` from git's own
+    // `repoRoot` is what `fsOccupancy` joins the row path onto.
+    // Production sets it in `reconfigure()` from git's own
     // `--show-toplevel`; without it the guard fails CLOSED and refuses
     // everything, which is the right behaviour but makes every case
     // below indistinguishable.
@@ -1005,7 +1003,8 @@ describe("execution-time collision guard (real git)", () => {
   it("WITHOUT the guard, that very same sequence destroys the file", async () => {
     // The hazard, characterised against real git so the guard above can
     // never be read as defending something nobody demonstrated. This is
-    // precisely what `runRestoreStagedDeletion` did before round 3.
+    // precisely what `runRestoreStagedDeletion` did before the
+    // execution-time guard.
     const dir = stagedDeletionRepo();
     mkdirSync(join(dir, "notes"), { recursive: true });
     writeFileSync(join(dir, "notes/a.md"), "NEW IMPORTANT CONTENT\n");
@@ -1027,7 +1026,7 @@ describe("execution-time collision guard (real git)", () => {
 
   it("an uncollided restore still goes through, end to end", async () => {
     // The guard must not refuse the ordinary case: the whole point of
-    // the CR is that this row gets its Reset back.
+    // the feature is that this row gets its Reset back.
     const dir = stagedDeletionRepo();
     const h = viewOn(dir);
     Notice.clear();
@@ -1061,7 +1060,7 @@ describe("execution-time collision guard (real git)", () => {
   });
 
   it("an IGNORED recreation survives too — status could never have seen it", async () => {
-    // The round-2 blind spot, now closed by a guard that does not
+    // The ignored-path blind spot, now closed by a guard that does not
     // consult `status` at all.
     const dir = stagedDeletionRepo();
     const h = viewOn(dir);
@@ -1116,7 +1115,7 @@ describe("execution-time collision guard (real git)", () => {
 });
 
 /**
- * THE CASE-ONLY COLLISION (review round 4 blocker), against real git.
+ * THE CASE-ONLY COLLISION, against real git.
  *
  * `git rm Readme.md` followed by creating `readme.md` is an ordinary
  * case-only rename. On a CASE-INSENSITIVE volume — the macOS default and
@@ -1147,7 +1146,7 @@ describe("execution-time collision guard (real git)", () => {
  *   the real volume rather than trusting the platform name).
  * - The GUARD'S DECISION — that given a present file at the path, the
  *   verdict refuses and the Notice names the on-disk spelling — is
- *   asserted UNCONDITIONALLY, because that is the part this CR wrote and
+ *   asserted UNCONDITIONALLY, because that is the plugin's own code and
  *   it is checkable anywhere.
  */
 describe("case-only collision (real git)", () => {
@@ -1431,7 +1430,7 @@ describe("case-only collision (real git)", () => {
 });
 
 /**
- * THE ANCESTOR COLLISION (review round 5 blocker), against real git.
+ * THE ANCESTOR COLLISION, against real git.
  *
  * `git restore --worktree` does not only write the leaf path. It creates
  * every missing ANCESTOR directory, and it does so with `state->force = 1`:
@@ -1441,7 +1440,7 @@ describe("case-only collision (real git)", () => {
  * a staged deletion's path is destroyed by the restore, unrecoverably:
  * never committed, never staged, no trash of any kind.
  *
- * Every signal the round-4 guard had said "clear":
+ * Every signal the previous guard had said "clear":
  *
  *     status.untracked:  "notes" === "notes/a.md"        -> false
  *     ls-files --others -z -- notes/a.md                 -> "" (empty)
@@ -1461,8 +1460,8 @@ describe("case-only collision (real git)", () => {
  * The suite below asserts, at the filesystem, both the guard and the
  * hazard it defends against — and, critically, that an ancestor which is
  * an ORDINARY DIRECTORY still restores fine, because an over-broad
- * invariant that refuses `notes/` would break the feature this CR exists
- * to ship.
+ * invariant that refuses `notes/` would break the feature the guard
+ * exists to protect.
  */
 describe("ancestor collision (real git)", () => {
   /**
@@ -1527,8 +1526,9 @@ describe("ancestor collision (real git)", () => {
 
   it("WITHOUT the guard, a FILE at the parent is destroyed by raw git", async () => {
     // The hazard, characterised. Without this the guard below could be
-    // read as defending something nobody demonstrated — and five review
-    // rounds are the evidence that assuming is not good enough here.
+    // read as defending something nobody demonstrated — and four
+    // earlier guards, each blind to a shape, are the evidence that
+    // assuming is not good enough here.
     const dir = stagedDeletionRepo("notes/a.md");
     rmSync(join(dir, "notes"), { recursive: true, force: true });
     writeFileSync(join(dir, "notes"), "PRECIOUS FILE NAMED notes\n");
@@ -1662,8 +1662,9 @@ describe("ancestor collision (real git)", () => {
   it("THE MUST-NOT-BREAK CASE: an ordinary ancestor DIRECTORY restores fine", async () => {
     // The regression risk of an over-broad invariant. `notes/` being a
     // real directory with other files in it is the ORDINARY shape of a
-    // staged deletion — refusing here would disarm the feature this CR
-    // exists to ship, and every test above would still be green.
+    // staged deletion — refusing here would disarm the feature the
+    // guard exists to protect, and every test above would still be
+    // green.
     const dir = stagedDeletionRepo("notes/a.md");
     mkdirSync(join(dir, "notes"), { recursive: true });
     writeFileSync(join(dir, "notes/sibling.md"), "UNTRACKED SIBLING\n");
@@ -1700,9 +1701,9 @@ describe("ancestor collision (real git)", () => {
   });
 
   it("ENOTDIR at the leaf REFUSES — both directions of the branch", async () => {
-    // Round 5, finding 4: no test covered `ENOTDIR` at all, in either
-    // direction, and it is the exact line the blocker turned on. The
-    // round-4 code mapped it to `absent`; it must never do so again.
+    // No test once covered `ENOTDIR` at all, in either direction, and it
+    // is the exact line the ancestor bug turned on. The previous code
+    // mapped it to `absent`; it must never do so again.
     //
     // Direction 1: a file at the parent makes `lstat(leaf)` throw
     // ENOTDIR, and the guard refuses.
@@ -1762,9 +1763,9 @@ describe("ancestor collision (real git)", () => {
     //   lstat("Notes")  ->  succeeds, NOT a directory
     //
     // git's pathspec match is exact even for the ancestors, so the probe
-    // is blind here for the same reason round 4 found it blind at the
-    // leaf. Only the filesystem walk refuses — which is why removing it
-    // must fail a test.
+    // is blind here for the same reason it is blind to a case-only
+    // collision at the leaf. Only the filesystem walk refuses — which is
+    // why removing it must fail a test.
     const dir = mkdtempSync(join(tmpdir(), "dgit-anccaseonly-"));
     execFileSync("git", ["init", "-q"], { cwd: dir });
     execFileSync("git", ["config", "core.ignorecase", "true"], { cwd: dir });
@@ -1813,7 +1814,7 @@ describe("ancestor collision (real git)", () => {
       // Only where the volume can express the hazard are the bytes at
       // stake; elsewhere `Notes` and `notes` are different entries and
       // the restore would have been harmless. The REFUSAL above is
-      // asserted either way, because that is the part this CR wrote.
+      // asserted either way, because that is the plugin's own code.
       expect(readFileSync(join(dir, "notes"), "utf8")).toBe(
         "PRECIOUS, LOWER CASE\n"
       );

@@ -39,8 +39,8 @@ export class RefreshScheduler {
   /**
    * Refresh without the debounce delay but WITH the same running/queued
    * gate — for view open and reconfigure, where waiting is pointless but
-   * a refresh racing a scheduled one must still be impossible (review R1:
-   * direct refresh() calls bypassed the serialization promise).
+   * a refresh racing a scheduled one must still be impossible (direct
+   * refresh() calls used to bypass the serialization promise).
    */
   triggerNow(): void {
     if (this.detached) return;
@@ -80,10 +80,10 @@ export class RefreshScheduler {
 }
 
 /**
- * One queued git write at a time, in click order. The test plan promises a
- * second stage/unstage requested mid-write QUEUES rather than spawning
- * concurrently; a bare busy-flag would silently drop it instead (review
- * R1). Errors in one operation never break the chain.
+ * One queued git write at a time, in click order. A second stage/unstage
+ * requested mid-write QUEUES rather than spawning concurrently; a bare
+ * busy-flag would silently drop it instead. Errors in one operation never
+ * break the chain.
  */
 export class SerialQueue {
   private tail: Promise<unknown> = Promise.resolve();

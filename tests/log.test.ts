@@ -48,9 +48,8 @@ describe("logArgs", () => {
 
   it("anchors later pages at the page-1 tip sha with a growing skip", () => {
     // Pinned: pages re-walk the ANCHOR's history — never a bare --skip=N
-    // (HEAD moves) and never an oldest-loaded-sha cursor (walks only that
-    // commit's own ancestors, dropping merged side-branch commits — the
-    // round-1 blocker).
+    // (HEAD moves) and never an oldest-loaded-sha cursor (walks only
+    // that commit's own ancestors, dropping merged side-branch commits).
     const args = logArgs(HISTORY_PAGE_SIZE, { tip: "abc123", skip: 200 });
     expect(args.slice(-3)).toEqual(["100", "--skip=200", "abc123"]);
   });
@@ -120,8 +119,8 @@ describe("parseLog", () => {
   it("folds separator bytes in a subject back together and never ends the page early", async () => {
     const { parseLogPage } = await import("../src/log");
     // A subject legally containing the field separator (git does NOT
-    // strip control bytes from %s — review R2 finding 9): the extras
-    // fold back into the subject.
+    // strip control bytes from %s): the extras fold back into the
+    // subject.
     const evil = record("a".repeat(40), "aaaaaaa", "A", "5", `weird${FS}subject`);
     const good = record("b".repeat(40), "bbbbbbb", "B", "6", "fine");
     const page = parseLogPage(evil + good);

@@ -1,5 +1,5 @@
 /**
- * Pure review-seam halves (CR-2026-08-03-session-review-autocommit):
+ * Pure review-seam halves:
  * numstat parsing (both -z record shapes, verified against real git
  * output), the vault→repo path mapping, and the commit-message prefill
  * rule the commit bar consumes.
@@ -108,7 +108,7 @@ describe("applyPrefill (commit-message prefill rule)", () => {
     });
   });
 
-  it("REPLACES its own earlier prefill while the user has not edited it (round 4, finding 3)", () => {
+  it("REPLACES its own earlier prefill while the user has not edited it", () => {
     // The walk's revision loop: handoff one filled the box, the user
     // asked for a reword, and handoff two must land — the old
     // empty-only rule consumed-then-refused it silently.
@@ -191,7 +191,7 @@ describe("unmappedPaths", () => {
 
   it("names every path mapToRepo dropped, in request order", () => {
     // Repo nested inside the vault: anything outside the subdir is
-    // unmappable (CR-2026-09-14-git-ops-outside-vault).
+    // unmappable.
     const repo = `${VAULT}/sub`;
     const paths = ["sub/in.md", "outside.md", "sub/also-in.md", "../up.md"];
     expect(unmappedPaths(paths, mapToRepo(VAULT, repo, paths))).toEqual([

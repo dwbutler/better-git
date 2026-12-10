@@ -1,12 +1,12 @@
 /**
- * Word-level highlighting (CR-2026-10-14-git-word-diff): which stretches
+ * Word-level highlighting: which stretches
  * of a paired removed/added line get marked, and which pairs are left as
  * plain tinted lines.
  *
- * The motivating case is a long prose paragraph — a ~1,350-character line
- * in which only `Martha` became `Marta` — reproduced by a synthetic fixture
- * of the same shape. Before this CR it rendered as one full red and one
- * full green line.
+ * The motivating case is a long prose paragraph — a ~1,350-character
+ * line in which only `Martha` became `Marta` — reproduced by a synthetic
+ * fixture of the same shape. Before word-level highlighting it rendered
+ * as one full red and one full green line.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";

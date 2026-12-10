@@ -148,7 +148,7 @@ describe("parseStatus (porcelain v2 -z)", () => {
   });
 });
 
-describe("upstream and ahead/behind headers (git-commit-push CR)", () => {
+describe("upstream and ahead/behind headers", () => {
   it("parses upstream and both counts", () => {
     const res = parseStatus(
       z(...HEADERS, "# branch.upstream origin/main", "# branch.ab +2 -1")
@@ -181,7 +181,7 @@ describe("upstream and ahead/behind headers (git-commit-push CR)", () => {
   it("gone upstream: branch.upstream present with NO branch.ab → ab null", () => {
     // The remote branch was deleted (routine after a merged PR). Git
     // emits the upstream header but no ab report; this must NOT read as
-    // in-sync — a bare push succeeds there (review R1 finding 1).
+    // in-sync — a bare push succeeds there.
     const res = parseStatus(
       z(...HEADERS, "# branch.upstream origin/feature-x")
     );

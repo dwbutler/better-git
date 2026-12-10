@@ -348,8 +348,8 @@ touches**, not as a check on the leaf:
 > exists is what the restore would legitimately create: a DIRECTORY for
 > an ancestor, and nothing at all for the leaf.**
 
-That framing is deliberate and it is the fifth attempt. Five review
-rounds each found a different *shape* of the same hazard (an untracked
+That framing is deliberate and it is the fifth attempt. Five successive
+reviews each found a different *shape* of the same hazard (an untracked
 recreation; an **ignored** recreation; a recreation arriving **after**
 the cached checks; a **case-only** recreation; a file at an **ancestor**)
 and the first four fixes were per-shape. Five-for-five is the evidence
@@ -436,7 +436,7 @@ probe and the restore are two `execFile` spawns, so a file created
 between them is still destroyed. That is the accepted TOCTOU residual and
 closing it absolutely would mean abandoning `restore --worktree`
 entirely. It is narrow: it needs a concurrent writer hitting a
-millisecond window. Every gap the review rounds found was **wider than
+millisecond window. Every gap those reviews found was **wider than
 that and was not it** — each needed no race at all.
 
 That check is **two signals, not one** — a git probe and a filesystem

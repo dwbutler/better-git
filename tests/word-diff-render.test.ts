@@ -1,5 +1,5 @@
 /**
- * Word-level highlighting as RENDERED (CR-2026-10-14-git-word-diff):
+ * Word-level highlighting as RENDERED:
  * drives the real `renderDiffResult` → `renderDiffBody` → `renderDiffLine`
  * path onto the mock's FakeEl tree, from raw `git diff` text, so the call
  * to `annotateWordDiff` is under test too — not just the pure module.

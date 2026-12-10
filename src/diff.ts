@@ -60,7 +60,7 @@ export function parseDiff(text: string, maxLines = DIFF_LINE_CAP): ParsedDiff {
   // `hunk` is null past the cap; `inHunk` still tracks structure so the
   // +/− totals stay exact — only RENDERING is capped, or the header stat
   // would silently understate the change right when the truncation notice
-  // appears (review R1).
+  // appears.
   let hunk: DiffHunk | null = null;
   let inHunk = false;
   let rendered = 0;

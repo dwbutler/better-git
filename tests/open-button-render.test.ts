@@ -1,30 +1,29 @@
 /**
  * The open-note button as RENDERED, checked against an oracle that is not
- * the code under test (CR-2026-09-11-git-pane-affordances, review round 3
- * finding 2).
+ * the code under test.
  *
- * menu.test.ts proves `rowOpenable` agrees with `rowMenuItems` — which it
- * must, being defined through it — but nothing reached the `if` in
- * `renderRow` that decides whether the button EXISTS. Round 3 mutated
- * that condition to `change.kind === "deleted"` and the suite stayed
- * green: the agreement test compared a function with itself. So this file
- * drives the real `renderRow`, `renderCommitFileRow` and
- * `renderDiffResult` onto the mock's FakeEl tree and looks for the button
- * in the DOM they built, with the expected answer taken from:
+ * menu.test.ts proves `rowOpenable` agrees with `rowMenuItems` — which
+ * it must, being defined through it — but nothing reached the `if` in
+ * `renderRow` that decides whether the button EXISTS. Mutating that
+ * condition to `change.kind === "deleted"` left the suite green: the
+ * agreement test compared a function with itself. So this file drives
+ * the real `renderRow`, `renderCommitFileRow` and `renderDiffResult`
+ * onto the mock's FakeEl tree and looks for the button in the DOM they
+ * built, with the expected answer taken from:
  *
- * - the menu table (`rowMenuItems`) for working-tree rows — DP7's
+ * - the menu table (`rowMenuItems`) for working-tree rows — the
  *   guarantee is "icon iff the menu offers Open note", and the menu
  *   table is the independent statement of the right-hand side;
  * - a real directory for commit-detail rows and the diff header — their
- *   test is existence on disk (DP6 as narrowed by DP7), so the oracle is
- *   whether the file was written.
+ *   test is existence on disk, so the oracle is whether the file was
+ *   written.
  *
  * Instances via `Object.create(GitView.prototype)` with only the landing
  * points the three painters read stubbed (the technique of
- * row-actions.test.ts / prefill.test.ts). `openNote` is stubbed to record
- * where a click went, except in the one test that leaves it REAL to show a
- * rendered click on an unindexed row reaches Electron — the whole DP7
- * chain, from paint to mechanism.
+ * row-actions.test.ts / prefill.test.ts). `openNote` is stubbed to
+ * record where a click went, except in the one test that leaves it REAL
+ * to show a rendered click on an unindexed row reaches Electron — the
+ * whole unindexed-row chain, from paint to mechanism.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -185,12 +184,12 @@ const ACTION_FOR: Record<ChangeArea, RowAction> = {
   conflicted: "none"
 };
 
-describe("renderRow — the button exists exactly when the menu offers Open note (DP7)", () => {
+describe("renderRow — the button exists exactly when the menu offers Open note", () => {
   it("agrees with rowMenuItems on every kind and area, in the vault and under .obsidian/", () => {
     // The oracle is the MENU TABLE, not rowOpenable: if renderRow's
-    // condition is replaced by anything that is not the menu's rule —
-    // round 3's `change.kind === "deleted"` mutation, or a revived vault
-    // gate — some cell here disagrees and the DOM shows it.
+    // condition is replaced by anything that is not the menu's rule — a
+    // `change.kind === "deleted"` mutation, or a revived vault gate —
+    // some cell here disagrees and the DOM shows it.
     const h = makeView({ entry: null });
     for (const kind of KINDS) {
       for (const area of AREAS) {
@@ -207,7 +206,7 @@ describe("renderRow — the button exists exactly when the menu offers Open note
   });
 
   it("paints the button on a row Obsidian does not index — the vault gate is gone", () => {
-    // `entry: null` is "not indexed"; before DP7 this row lost its icon.
+    // `entry: null` is "not indexed"; this row once lost its icon.
     const h = makeView({ entry: null });
     const row = paintRow(
       h.view,
@@ -229,8 +228,9 @@ describe("renderRow — the button exists exactly when the menu offers Open note
     const [button] = openButtons(row);
     expect(iconOf(button)).toBe("file-text");
     expect(button.attrs["aria-label"]).toBe("Open note");
-    // Not a stage/unstage control: no action modifier, so the DP4 tint
-    // rules cannot reach it, and no preview listeners were attached.
+    // Not a stage/unstage control: no action modifier, so the preview
+    // tint rules cannot reach it, and no preview listeners were
+    // attached.
     expect(button.classes).not.toContain("dgit-action--stage");
     expect(button.classes).not.toContain("dgit-action--unstage");
     expect(button.listenerCount("mouseenter")).toBe(0);
@@ -271,7 +271,7 @@ describe("renderRow — the button exists exactly when the menu offers Open note
   });
 });
 
-describe("renderCommitFileRow — the button exists exactly when the file exists on disk (DP6/DP7)", () => {
+describe("renderCommitFileRow — the button exists exactly when the file exists on disk", () => {
   let dir = "";
   const COMMIT_KINDS: CommitFile["kind"][] = [
     "added",

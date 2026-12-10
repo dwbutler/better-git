@@ -106,7 +106,7 @@ describe("executeGitWrite", () => {
   });
 });
 
-describe("executeGitPathsWrite (git-history-inline-files CR, DP8)", () => {
+describe("executeGitPathsWrite", () => {
   const PATHS = ["src/new.md", "old dir/old.md", "src/b.md"];
 
   it("stages the whole set in one invocation", async () => {
@@ -175,11 +175,10 @@ describe("executeGitPathsWrite (git-history-inline-files CR, DP8)", () => {
 
 /**
  * Integration against the real git binary (present on every dev machine
- * this desktop-only plugin targets), same pattern as runner.test.ts:
- * the folder-header buttons mutate the index, and AGENTS.md requires
- * fixture coverage of the promised index states, malformed input, and
- * repeated application for every write-logic change (review round 1
- * finding 4).
+ * this desktop-only plugin targets), same pattern as runner.test.ts: the
+ * folder-header buttons mutate the index, and every write-logic change
+ * needs fixture coverage of the promised index states, malformed input,
+ * and repeated application.
  */
 describe("executeGitPathsWrite (real git)", () => {
   function scratchRepo(): string {
@@ -276,7 +275,7 @@ describe("executeGitPathsWrite (real git)", () => {
     expect(status).not.toContain("A  dir/a.md");
   });
 
-  it("a copy's folder unstage leaves the source's staged edit intact (finding 3)", async () => {
+  it("a copy's folder unstage leaves the source's staged edit intact", async () => {
     const dir = scratchRepo();
     mkdirSync(join(dir, "src"));
     writeFileSync(join(dir, "src", "orig.md"), "original\n");
@@ -291,7 +290,7 @@ describe("executeGitPathsWrite (real git)", () => {
     execFileSync("git", ["add", "--", "dir/copy.md"], { cwd: dir });
 
     // The zone-scoped path set for the copy's folder must exclude the
-    // source — that is the finding-3 fix under test end to end.
+    // source — that is the copy-source fix under test end to end.
     const paths = zoneFolderPaths(
       [
         {
@@ -368,7 +367,7 @@ describe("executeCapturedWrite", () => {
   });
 });
 
-describe("canCommit (git-commit-push CR)", () => {
+describe("canCommit", () => {
   it("requires ≥1 staged file and a non-whitespace message", async () => {
     const { canCommit } = await import("../src/write");
     expect(canCommit(2, "fix: things")).toBe(true);
@@ -379,7 +378,7 @@ describe("canCommit (git-commit-push CR)", () => {
   });
 });
 
-describe("pushState (git-commit-push CR)", () => {
+describe("pushState", () => {
   it("disables with no upstream, regardless of any ab report", async () => {
     const { pushState } = await import("../src/write");
     expect(pushState(null, { ahead: 5, behind: 0 })).toEqual({
@@ -421,7 +420,7 @@ describe("pushState (git-commit-push CR)", () => {
   });
 });
 
-describe("resetKind (git-row-open-delete-icons CR)", () => {
+describe("resetKind", () => {
   const kindOf = async (
     kind: FileChange["kind"],
     area: FileChange["area"],
