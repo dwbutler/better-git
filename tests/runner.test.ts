@@ -29,6 +29,7 @@ import {
 import {
   collidesWithProbe,
   parseWorktreeProbe,
+  probePathspecs,
   probeVerdict,
   refusalNotice,
   resetCollides,
@@ -2047,6 +2048,37 @@ describe("unstaged-deletion reset (real git)", () => {
     expect(readFileSync(join(dir, "notes"), "utf8")).toBe("PRECIOUS\n");
     expect(Notice.messages).toHaveLength(1);
     expect(Notice.messages[0]).toContain("notes exists and is not a folder");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("does not list a big IGNORED folder beside the deleted file", async () => {
+    // Unstaged deletions are common in a vault, so the probe runs on most
+    // refreshes. Naming the parent folder as a pathspec made `ls-files
+    // --others` (no `--exclude-standard`) list every ignored file under
+    // it; a real directory cannot be in the way, so it is not named.
+    const dir = unstagedDeletionRepo("vault/notes/a.md");
+    writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
+    mkdirSync(join(dir, "vault/node_modules"), { recursive: true });
+    for (let i = 0; i < 200; i++) {
+      writeFileSync(join(dir, `vault/node_modules/f${i}.js`), "x\n");
+    }
+    const isDir = (p: string): boolean => {
+      try {
+        return lstatSync(join(dir, p)).isDirectory();
+      } catch {
+        return false;
+      }
+    };
+    const specs = probePathspecs("vault/notes/a.md", isDir);
+    expect(specs).toEqual(["vault/notes/a.md"]);
+    const res = await new GitRunner(dir).run(worktreeCollisionProbeArgs(specs));
+    expect(res.ok && res.stdout).toBe("");
+    // And the row stays resettable.
+    const row: FileChange = { ...ROW, path: "vault/notes/a.md" };
+    const found = await viewOn(dir).probe();
+    expect(rowMenuItems(row, parsedStatus(dir), found)).toEqual(
+      rowMenuItems(row)
+    );
     rmSync(dir, { recursive: true, force: true });
   });
 

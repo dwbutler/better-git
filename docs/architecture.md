@@ -279,9 +279,9 @@ offered per kind:
   collides it loses Reset and keeps Open and Remove.
 
 **No row KIND offers an empty menu** — but one row STATE does: a deleted
-row, staged or unstaged, with something in the way of its restore. The branch in `showRowMenu()`
-that shows nothing for an empty descriptor list is therefore live, not
-merely a contract held in reserve.
+row, staged or unstaged, with something in the way of its restore. The
+branch in `showRowMenu()` that shows nothing for an empty descriptor list
+is therefore live, not merely a contract held in reserve.
 
 An untracked reset **is** a trash operation (there is no committed state
 to restore), so it confirms with removal wording and routes through the
@@ -380,7 +380,7 @@ Every signal consumes it:
 | Signal | How it applies the invariant |
 |---|---|
 | `status.untracked` | an untracked row at the leaf **or at any ancestor** collides |
-| `git ls-files --others` | probed with the leaf **and every ancestor** as pathspecs; an ancestor coming back under its own name is a collision, since `ls-files` names untracked files but never plain directories |
+| `git ls-files --others` | probed with the leaf **and every ancestor that is not an ordinary directory** as pathspecs (`probePathspecs`); an ancestor coming back under its own name is a collision, since `ls-files` names untracked files but never plain directories |
 | `lstat` under the repo root | each component walked root-most first; an ancestor that is a **directory** continues, anything else refuses, and anything at the leaf refuses |
 
 **An ancestor that is an ordinary existing directory is NOT a
@@ -446,9 +446,11 @@ So the write runs the collision check **itself, inside the queued
 write, immediately before the destructive command** —
 `refuseUnlessClear()` (`view.ts`), called by `runRestoreStagedDeletion()`
 before `restoreStagedDeletionArgs` and by `runReset()` before `resetArgs`
-whenever that reset brings a missing file back. It runs after the queue
-has drained ahead of it,
-against the **live** filesystem, consulting `recreatedPaths` not at all.
+whenever that reset brings a missing file back. `runReset()` decides that
+from the disk too, not the cached status: a deleted row is always
+checked, and any other row unless its own file is there right now. The
+check runs after the queue has drained ahead of it, against the **live**
+filesystem, consulting `recreatedPaths` not at all.
 The ancestor walk runs there too: it is one check over the whole path
 set, not a leaf check with an extra step bolted on.
 
@@ -685,8 +687,9 @@ So the collision is read from **two sources, OR-ed**:
    *Two signals* above. Any verdict but `clear` puts the path in the set.
    **One `git ls-files --others` per chunk of the deduplicated pathspec
    set** — one call in every realistic case — and none at all when there
-   are no deletions, staged or unstaged, which is almost every status.
-   See *The refresh probe is batched* below.
+   are no deletions, staged or unstaged. In a vault an unstaged deletion
+   is common, so this runs on many refreshes; *The refresh probe is
+   batched* below says what keeps it cheap.
 
 Source 1 is kept rather than replaced: it needs no git call, so the plain
 case stays guarded even when the probe has not run yet. (A probe that
@@ -716,9 +719,21 @@ paints stale rows for the duration.
 `ls-files` accepts any number of pathspecs, so it is now **one spawn per
 chunk of a deduplicated pathspec set** — and that set is chunked only by
 the argv budget below, so in every realistic case it is a single spawn.
-Each row contributes its leaf and every ancestor; ancestors are shared
-between siblings, so the deduplicated list is far smaller than
-rows × depth. **The count is per chunk, not per refresh** — stating it as
+Each row contributes its leaf and every ancestor that is not an ordinary
+directory on disk (`probePathspecs`); ancestors are shared between
+siblings, so the deduplicated list is far smaller than rows × depth.
+
+**A real directory is never named.** Without `--exclude-standard`,
+`ls-files --others -- notes` lists every untracked *and ignored* file
+under `notes`. For a top-level folder holding a `node_modules`, that is
+tens of thousands of paths on every refresh, and past the runner's
+output cap the probe fails and fails closed, withholding every Reset.
+Naming the directory buys nothing: it cannot be in the way, and the
+only entries under it that matter — those beneath the leaf — the leaf's
+own pathspec already asks for. An ancestor that is absent, a file, a
+symlink, or could not be checked stays in. The `lstat` walk re-checks
+every ancestor live after the probe, so a directory replaced by a file
+in between is still caught. **The count is per chunk, not per refresh** — stating it as
 a flat "one call" would be an overstatement. Each row then reads its own
 answer out of the single result set (`probeVerdictFromSet`), and every
 rule there is keyed on that row's own path and its own ancestors, so one
@@ -774,8 +789,8 @@ file exactly as happily as a listed one. **Adding the flag back re-opens
 the data-loss bug**, which is why `tests/commands.test.ts` pins its
 absence. The builder takes a **path list** rather than one path, because
 both callers pass several: the execution-time guard passes the leaf and
-its ancestors, and the refresh probe passes the union across every
-staged-deletion row.
+its ancestors that are not directories, and the refresh probe passes the
+union across every deleted row, staged or unstaged.
 
 ##### A directory at the path counts too — and the same fact is what makes ancestors safe
 

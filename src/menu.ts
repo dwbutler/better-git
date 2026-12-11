@@ -317,6 +317,37 @@ export function restoreTouchedPaths(path: string): string[] {
 }
 
 /**
+ * The pathspecs the git probe is asked about for one restore: the leaf,
+ * and every ancestor that is NOT an ordinary directory on disk.
+ *
+ * An ancestor that is a real directory can never be a collision, and
+ * `collidesWithProbe` ignores everything `ls-files` reports under it
+ * except paths beneath the leaf, which the leaf's own pathspec already
+ * asks for. So naming it costs output and buys nothing — and the cost is
+ * large: without `--exclude-standard`, `ls-files --others -- notes`
+ * lists every untracked AND ignored file under `notes`, which for a
+ * top-level folder holding a `node_modules` is tens of thousands of
+ * paths on every refresh, and past the runner's output cap a probe
+ * failure that withholds every Reset. Unstaged deletions are common in a
+ * vault, so this would be paid on most refreshes.
+ *
+ * Anything else stays in: an absent ancestor (git answers instantly), a
+ * file or symlink (the obstruction itself), and any ancestor whose
+ * `isDirectory` check could not be made — the caller returns false on an
+ * error, so "could not look" keeps the pathspec. The filesystem walk
+ * (`fsOccupancy`) re-checks every ancestor live after the probe, so a
+ * directory replaced by a file in between is still caught.
+ */
+export function probePathspecs(
+  path: string,
+  isDirectory: (ancestor: string) => boolean
+): string[] {
+  return restoreTouchedPaths(path).filter(
+    (p) => p === path || !isDirectory(p)
+  );
+}
+
+/**
  * Pure reader for `worktreeCollisionProbeArgs()` output: the NUL-
  * separated paths `git ls-files --others` reported, as a set.
  *

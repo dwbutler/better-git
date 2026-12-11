@@ -836,10 +836,19 @@ describe("staged-deletion reset — a PURE git operation", () => {
     ]);
   });
 
-  it("a staged MODIFICATION with its file on disk runs no probe", async () => {
+  /** A real repo root holding `notes/a.md`, so the row's file is on disk. */
+  function rootWithFile(): string {
+    const root = mkdtempSync(join(tmpdir(), "bg-reset-"));
+    mkdirSync(join(root, "notes"));
+    writeFileSync(join(root, "notes/a.md"), "EDITED\n");
+    return root;
+  }
+
+  it("a MODIFIED row with its file on disk runs no probe", async () => {
     // Only a reset that brings back a MISSING file is guarded; every
     // other tracked reset is the single checkout it always was.
-    const h = makeView();
+    const root = rootWithFile();
+    const h = makeView({ repoRoot: root });
     runRowAction(h.view, RESET_ITEM, {
       path: "notes/a.md",
       kind: "modified",
@@ -848,13 +857,43 @@ describe("staged-deletion reset — a PURE git operation", () => {
     confirmLastModal();
     await h.settle();
     expect(h.calls.git).toEqual([["checkout", "--", "notes/a.md"]]);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("a MODIFIED row whose file VANISHED since the refresh is checked live", async () => {
+    // The cached status still says "modified", but the file is gone and
+    // a file named `notes` sits where its folder was. The choice to check
+    // is made from the disk at execution time, so the probe runs and the
+    // checkout does not.
+    const root = mkdtempSync(join(tmpdir(), "bg-reset-"));
+    writeFileSync(join(root, "notes"), "PRECIOUS\n");
+    const h = makeView({
+      repoRoot: root,
+      gitResultFor: (args) =>
+        args[0] === "ls-files" ? { ok: true, stdout: "notes\0" } : undefined
+    });
+    Notice.clear();
+    runRowAction(h.view, RESET_ITEM, {
+      path: "notes/a.md",
+      kind: "modified",
+      area: "unstaged"
+    });
+    confirmLastModal();
+    await h.settle();
+    expect(h.calls.git).toEqual([
+      ["ls-files", "--others", "-z", "--", "notes", "notes/a.md"]
+    ]);
+    expect(Notice.messages[0]).toContain("notes exists and is not a folder");
+    expect(readFileSync(join(root, "notes"), "utf8")).toBe("PRECIOUS\n");
+    rmSync(root, { recursive: true, force: true });
   });
 
   it("a staged MODIFICATION's reset still never touches the index", async () => {
     // The no-unstage guarantee, asserted at the dispatch rather than
     // only at the argv builder: a staged-only row's reset is a checkout
     // from the index — a no-op — and must not have become an unstage.
-    const h = makeView();
+    const root = rootWithFile();
+    const h = makeView({ repoRoot: root });
     const stagedMod: FileChange = {
       path: "notes/a.md",
       kind: "modified",
@@ -865,6 +904,7 @@ describe("staged-deletion reset — a PURE git operation", () => {
     await h.settle();
     expect(h.calls.git).toEqual([["checkout", "--", "notes/a.md"]]);
     expect(h.calls.git[0]).not.toContain("--staged");
+    rmSync(root, { recursive: true, force: true });
   });
 });
 

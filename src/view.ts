@@ -91,11 +91,11 @@ import {
   isStagedDeletion,
   occupancyVerdict,
   parseWorktreeProbe,
+  probePathspecs,
   probeVerdictFor,
   probeVerdictFromSet,
   refusalNotice,
   resetCollides,
-  resetRecreatesFile,
   respellFromEntries,
   restoreTouchedPaths,
   rowMenuItems,
@@ -822,13 +822,16 @@ export class GitView extends ItemView {
     if (rows.length === 0) return found;
 
     // ONE git call for the whole set, chunked. Each row contributes
-    // its leaf AND every ancestor component, because the restore
-    // writes all of them (`restoreTouchedPaths`); ancestors are
-    // shared between sibling rows, so the deduplicated pathspec list
-    // is typically far smaller than rows × depth.
+    // its leaf AND every ancestor component that is not an ordinary
+    // directory, because the restore writes all of them
+    // (`restoreTouchedPaths`) and a real directory cannot be in the way
+    // (`probePathspecs`, which also says why naming one is expensive);
+    // ancestors are shared between sibling rows, so the deduplicated
+    // pathspec list is typically far smaller than rows × depth.
+    const isDirectory = (p: string): boolean => this.isDirectoryOnDisk(p);
     const pathspecs = new Set<string>();
     for (const row of rows) {
-      for (const p of restoreTouchedPaths(row.path)) pathspecs.add(p);
+      for (const p of probePathspecs(row.path, isDirectory)) pathspecs.add(p);
     }
 
     const probed = new Set<string>();
@@ -2416,6 +2419,47 @@ export class GitView extends ItemView {
   }
 
   /**
+   * Is there an ordinary DIRECTORY (not a symlink to one) at this
+   * repo-relative path right now? `lstat`, so a symlink reads false.
+   * Every failure — no repo root, no `node:fs`, ENOENT, EACCES — reads
+   * false, which keeps the path in the probe (`probePathspecs`): only a
+   * positive answer may drop it.
+   */
+  private isDirectoryOnDisk(rel: string): boolean {
+    const root = this.repoRoot;
+    if (root === null) return false;
+    try {
+      if (typeof require !== "function") return false;
+      const fs = require("node:fs") as typeof import("node:fs");
+      const nodePath = require("node:path") as typeof import("node:path");
+      return fs.lstatSync(nodePath.join(root, rel)).isDirectory();
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Whether this row's own file is on disk right now: a regular file or
+   * a symlink at the path, reached through real directories. `lstat`
+   * succeeding on the path already proves every ancestor is traversable
+   * as a directory. Any failure reads false, which sends `runReset`
+   * through the collision check rather than around it.
+   */
+  private ownFileOnDisk(rel: string): boolean {
+    const root = this.repoRoot;
+    if (root === null) return false;
+    try {
+      if (typeof require !== "function") return false;
+      const fs = require("node:fs") as typeof import("node:fs");
+      const nodePath = require("node:path") as typeof import("node:path");
+      const stat = fs.lstatSync(nodePath.join(root, rel));
+      return stat.isFile() || stat.isSymbolicLink();
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * A repo-relative path respelled as the directory entry spells it —
    * the I/O half only. The decision is `respellFromEntries` in
    * `menu.ts`, which is pure and table-tested; this does the
@@ -2490,11 +2534,15 @@ export class GitView extends ItemView {
     blocking: string;
     role: "leaf" | "ancestor";
   }> {
-    // EVERY path the restore may write, not just the leaf. Single-path
-    // here by construction — this runs for ONE action, so it has none of
-    // the fan-out the refresh probe had to batch away.
+    // EVERY path the restore may write that could be in the way: the
+    // leaf, and each ancestor that is not an ordinary directory
+    // (`probePathspecs`). Single-path here by construction — this runs
+    // for ONE action, so it has none of the fan-out the refresh probe
+    // had to batch away.
     const probe = await runner.run(
-      worktreeCollisionProbeArgs(restoreTouchedPaths(change.path))
+      worktreeCollisionProbeArgs(
+        probePathspecs(change.path, (p) => this.isDirectoryOnDisk(p))
+      )
     );
     const fromGit = probeVerdictFor(change.path, probe);
     const occupancy = this.fsOccupancy(change);
@@ -2745,9 +2793,13 @@ export class GitView extends ItemView {
    * write, immediately before the command. Every other row restores a
    * file that is already there, and runs exactly as before.
    *
-   * `this.status` is read HERE, at execution time, so the choice uses
-   * the latest refresh rather than the one the menu was built from. A
-   * deleted row is checked whatever the status says.
+   * WHICH CASE THIS IS IS DECIDED LIVE, from the filesystem, not from the
+   * cached status: a deleted row is always checked, and any other row is
+   * checked unless its own file is on disk right now (`ownFileOnDisk`).
+   * A status-based choice would miss a file deleted, and a file put
+   * where its folder was, after the last refresh — the reset would then
+   * run unchecked. `resetRecreatesFile` is the same question asked of
+   * the status, for the menu, which has no other source.
    */
   private runReset(change: FileChange): void {
     const runner = this.runner;
@@ -2758,10 +2810,9 @@ export class GitView extends ItemView {
         generation,
         () => this.configGeneration,
         async () => {
-          if (
-            resetRecreatesFile(change, this.status) &&
-            (await this.refuseUnlessClear(change, runner))
-          ) {
+          const recreates =
+            change.kind === "deleted" || !this.ownFileOnDisk(change.path);
+          if (recreates && (await this.refuseUnlessClear(change, runner))) {
             return;
           }
           const res = await runner.run(resetArgs(change.path));

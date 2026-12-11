@@ -7,14 +7,15 @@ import {
   confirmCopy,
   occupancyVerdict,
   parseWorktreeProbe,
+  probePathspecs,
   probeVerdict,
   probeVerdictFromSet,
   refusalNotice,
+  resetCollides,
   respellFromEntries,
   restoreTouchedPaths,
   rowMenuItems,
-  rowOpenable,
-  resetCollides
+  rowOpenable
 } from "../src/menu";
 import type { CommitFile } from "../src/log";
 import type {
@@ -1314,5 +1315,27 @@ describe("refusalNotice — the OCCUPIED case", () => {
 
   it("still says nothing when the verdict is clear, on-disk name or not", () => {
     expect(refusalNotice("Readme.md", "clear", "readme.md")).toBeNull();
+  });
+});
+
+describe("probePathspecs", () => {
+  it("drops ancestors that are ordinary directories, and only those", () => {
+    const dirs = new Set(["a", "a/b"]);
+    expect(probePathspecs("a/b/c/d.md", (p) => dirs.has(p))).toEqual([
+      "a/b/c",
+      "a/b/c/d.md"
+    ]);
+  });
+
+  it("keeps the leaf even when it is a directory — that IS a collision", () => {
+    expect(probePathspecs("notes/a.md", () => true)).toEqual(["notes/a.md"]);
+  });
+
+  it("keeps every ancestor when nothing can be confirmed a directory", () => {
+    expect(probePathspecs("notes/deep/a.md", () => false)).toEqual([
+      "notes",
+      "notes/deep",
+      "notes/deep/a.md"
+    ]);
   });
 });
