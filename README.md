@@ -88,6 +88,26 @@ npm run build     # writes main.js and styles.css
 npm run deploy -- /absolute/path/to/vault   # build, then copy into that vault
 ```
 
+To try a branch in your own vault, deploy it with symlinks instead:
+
+```sh
+npm run deploy -- --mode=symlink /absolute/path/to/vault
+```
+
+The vault's `main.js`, `manifest.json` and `styles.css` then link to the
+checkout you ran this from (the main checkout or a branch's worktree), so
+every later `npm run build` there is live after a plugin reload, with no
+redeploy. The deploy prints the branch and commit it came from. Run a plain
+deploy to go back to copies; deploy again from another checkout before you
+remove a worktree the vault links to. Either way, Obsidian keeps the old code
+until you reload the plugin:
+`cd /absolute/path/to/vault && obsidian plugin:reload id=better-git`.
+
+While the vault is linked, turn off BRAT or community-plugin updates for
+Better Git there: an update would write through the links into your checkout.
+And if your vault's repository tracks `.obsidian/plugins/better-git/`, don't
+commit the links: they are absolute paths on this machine.
+
 Requires Node 20 or newer. Vitest declares `^20 || ^22 || >=24`, so an
 odd-numbered, non-LTS Node (21, 23) will refuse to run the tests even though
 the build works on it. Any current LTS release works.
