@@ -19,7 +19,10 @@ vault — the vault itself, or a larger repository the vault sits inside:
 - commit history with each commit's files and diffs inline;
 - per-file Open, Reset and Remove. Reset and Remove ask first, and Remove
   sends the file to the trash (Obsidian's for files the vault indexes, the
-  system's otherwise), never deletes it outright.
+  system's otherwise), never deletes it outright. Reset on a deleted file
+  will not restore it over something untracked in its way (a new file at
+  that path, or a file where its folder goes); it names what is there and
+  asks you to move it aside first.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dwbutler/better-git/main/docs/screenshots/history-dark.png">

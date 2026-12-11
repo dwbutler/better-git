@@ -258,7 +258,10 @@ offered per kind:
 - **conflicted** — open only. Mid-merge is the worst moment for a
   one-click discard.
 - **deleted, unstaged** — reset only. Nothing to open, nothing to remove;
-  `checkout --` restores it from the index.
+  `checkout --` restores it from the index. **Unless something untracked
+  is in the way of that restore** — at the path, or at a parent folder it
+  has to create — in which case the row offers nothing, exactly as the
+  staged deletion below does.
 - **deleted, staged** — reset only, and it means the same thing. Nothing
   to open, nothing left to remove; Reset undeletes. **Unless the path has
   been recreated in the working tree — or ANY path the restore would
@@ -270,12 +273,15 @@ offered per kind:
   a **parent component** rather than the path itself, which the restore
   destroys just as surely. See *When something is in the way of the
   restore* below.
-- everything else — open, reset, remove.
+- everything else — open, reset, remove. **A staged row whose working
+  file has been deleted** (`AD`, `MD`, `RD`) resets through the same
+  `checkout --` as the deleted row beside it, so when that restore
+  collides it loses Reset and keeps Open and Remove.
 
-**No row KIND offers an empty menu** — but one row STATE does: a staged
-deletion whose path has been recreated. The branch in `showRowMenu()`
-that shows nothing for an empty descriptor list is therefore live, not
-merely a contract held in reserve.
+**No row KIND offers an empty menu** — but one row STATE does: a deleted
+row, staged or unstaged, with something in the way of its restore. The
+branch in `showRowMenu()` that shows nothing for an empty descriptor list
+is therefore live, not merely a contract held in reserve.
 
 An untracked reset **is** a trash operation (there is no committed state
 to restore), so it confirms with removal wording and routes through the
@@ -340,6 +346,18 @@ whatever is in the way** before retrying. So restoring `notes/a.md`
 may write `notes` and `notes/a.md`, and an untracked file or symlink at
 `notes` is destroyed by it (measured against git 2.54.0).
 
+**`git checkout -- <path>` does the same** whenever the file is missing
+from the working tree: it is how Reset undeletes an **unstaged**
+deletion, and how it resets a staged row whose working file has since
+been deleted (`AD`, `MD`, `RD`). Both forms destroy an untracked file at
+a parent component, and both remove a **folder** sitting at the leaf
+with everything in it (measured against git 2.54.0 and 2.56.1). So one
+guard covers every Reset that brings a missing file back —
+`resetRecreatesFile()` (`menu.ts`) says which those are — and the rest
+of this section applies to all of them. A Reset whose own file is still
+on disk is not guarded: its ancestors are folders already, and replacing
+that file is what the *Discard changes?* modal says it will do.
+
 So the guard is stated as an **invariant over every path the restore
 touches**, not as a check on the leaf:
 
@@ -362,7 +380,7 @@ Every signal consumes it:
 | Signal | How it applies the invariant |
 |---|---|
 | `status.untracked` | an untracked row at the leaf **or at any ancestor** collides |
-| `git ls-files --others` | probed with the leaf **and every ancestor** as pathspecs; an ancestor coming back under its own name is a collision, since `ls-files` names untracked files but never plain directories |
+| `git ls-files --others` | probed with the leaf **and every ancestor that is not an ordinary directory** as pathspecs (`probePathspecs`); an ancestor coming back under its own name is a collision, since `ls-files` names untracked files but never plain directories |
 | `lstat` under the repo root | each component walked root-most first; an ancestor that is a **directory** continues, anything else refuses, and anything at the leaf refuses |
 
 **An ancestor that is an ordinary existing directory is NOT a
@@ -403,7 +421,7 @@ move the new file aside, then Reset. The remedy is what the Notice says,
 and it is proven to work (`tests/runner.test.ts`).
 
 **The decision is pure and lives in `menu.ts`** —
-`stagedDeletionCollides(change, status, recreatedPaths)`. It takes the
+`resetCollides(change, status, recreatedPaths)`. It takes the
 whole `GitStatus` rather than a boolean, because the collision is a fact
 about the status model and not about the row: a single `FileChange`
 cannot express "a second row exists for this path". It applies the
@@ -424,10 +442,17 @@ refresh is invisible to every one of them:
 - while the write waits its turn in the serial queue behind other
   writes.
 
-So `runRestoreStagedDeletion()` (`view.ts`) runs the collision check
-**itself, inside the queued write, immediately before
-`restoreStagedDeletionArgs`** — after the queue has drained ahead of it,
-against the **live** filesystem, consulting `recreatedPaths` not at all.
+So the write runs the collision check **itself, inside the queued
+write, immediately before the destructive command** —
+`refuseUnlessClear()` (`view.ts`), called by `runRestoreStagedDeletion()`
+before `restoreStagedDeletionArgs` and by `runReset()` before `resetArgs`
+whenever that reset brings a missing file back. `runReset()` decides that
+from the disk too, not the cached status: a deleted row is always
+checked, and any other row unless its own entry is there right now,
+under parent folders that are real folders (a submodule's folder counts
+as its entry). The
+check runs after the queue has drained ahead of it, against the **live**
+filesystem, consulting `recreatedPaths` not at all.
 The ancestor walk runs there too: it is one check over the whole path
 set, not a leaf check with an extra step bolted on.
 
@@ -511,7 +536,7 @@ them once hand-wrote their own copy, one of them truncated so it dropped
 the *"Move it aside first"* remedy. All three now call the helper, which
 is what the helper was for.
 
-The same fail-closed rule applies at the *source*: `probeStagedDeletions()`
+The same fail-closed rule applies at the *source*: `probeDeletions()`
 puts a path whose probe **failed** into `recreatedPaths`, rather than
 letting it drop out of the set — where it was indistinguishable from
 "probed fine, found nothing". That field only ever shapes a menu, and a
@@ -530,7 +555,7 @@ assumed.
 #### Two signals: git and the filesystem
 
 **Every git-side comparison in this guard is exact, and that is not
-enough.** `stagedDeletionCollides` tests `touched.includes(u.path)` over
+enough.** `resetCollides` tests `touched.includes(u.path)` over
 `restoreTouchedPaths(change.path)` — the leaf and every ancestor, per the
 invariant above. Each comparison is string-equal, and git's own pathspec
 matching is case-sensitive under `GIT_LITERAL_PATHSPECS=1`. On a
@@ -611,11 +636,11 @@ needed.
 A permissions error is the case this rule exists for: *"we could not
 look"* must never be reported as *"nothing is there"*.
 
-**The same combined check shapes the menu.** `probeStagedDeletions()`
-runs it for every staged deletion during the refresh, so a case-only or
-ancestor collision withholds the Reset item rather than offering one
-whose modal says there is nothing there to discard and which the
-execution-time guard then refuses.
+**The same combined check shapes the menu.** `probeDeletions()` runs it
+for every deletion, staged or unstaged, during the refresh, so a
+case-only or ancestor collision withholds the Reset item rather than
+offering one whose modal says there is nothing there to discard and
+which the execution-time guard then refuses.
 
 **What a test on a case-sensitive volume can and cannot prove.** The
 fixture sets `core.ignorecase=true` explicitly rather than inheriting it
@@ -658,14 +683,15 @@ So the collision is read from **two sources, OR-ed**:
 
 1. **`status.untracked`** — the `?` row, free with the status the pane
    already reads. Covers the plain case and nothing else.
-2. **`recreatedPaths`** — filled by `probeStagedDeletions()` during each
+2. **`recreatedPaths`** — filled by `probeDeletions()` during each
    refresh, which runs the **same combined check** the execution-time
    guard uses: `worktreeCollisionProbeArgs()` plus the `lstat` walk of
    *Two signals* above. Any verdict but `clear` puts the path in the set.
    **One `git ls-files --others` per chunk of the deduplicated pathspec
    set** — one call in every realistic case — and none at all when there
-   are no staged deletions, which is almost every status. See *The
-   refresh probe is batched* below.
+   are no deletions, staged or unstaged. In a vault an unstaged deletion
+   is common, so this runs on many refreshes; *The refresh probe is
+   batched* below says what keeps it cheap.
 
 Source 1 is kept rather than replaced: it needs no git call, so the plain
 case stays guarded even when the probe has not run yet. (A probe that
@@ -682,7 +708,7 @@ distinction lives where it changes what the user is told.
 
 ##### The refresh probe is batched
 
-`probeStagedDeletions()` once spawned **one `ls-files` per staged
+`probeDeletions()` once spawned **one `ls-files` per staged
 deletion, serially, on every refresh**. That was correct under the
 premise it was written with — a staged deletion is a rare, deliberate
 `git rm`, so the fan-out is bounded by something the user did by hand —
@@ -695,10 +721,24 @@ paints stale rows for the duration.
 `ls-files` accepts any number of pathspecs, so it is now **one spawn per
 chunk of a deduplicated pathspec set** — and that set is chunked only by
 the argv budget below, so in every realistic case it is a single spawn.
-Each row contributes its leaf and every ancestor; ancestors are shared
-between siblings, so the deduplicated list is far smaller than
-rows × depth. **The count is per chunk, not per refresh** — stating it as
-a flat "one call" would be an overstatement. Each row then reads its own
+Each row contributes its leaf and every ancestor that is not an ordinary
+directory on disk (`probePathspecs`); ancestors are shared between
+siblings, so the deduplicated list is far smaller than rows × depth.
+
+**A real directory is never named.** Without `--exclude-standard`,
+`ls-files --others -- notes` lists every untracked *and ignored* file
+under `notes`. For a top-level folder holding a `node_modules`, that is
+tens of thousands of paths on every refresh, and past the runner's
+output cap the probe fails and fails closed, withholding every Reset.
+Naming the directory buys nothing: it cannot be in the way, and the
+only entries under it that matter — those beneath the leaf — the leaf's
+own pathspec already asks for. An ancestor that is absent, a file, a
+symlink, or could not be checked stays in. The `lstat` walk re-checks
+every ancestor live after the probe, so a directory replaced by a file
+in between is still caught.
+
+**The count is per chunk, not per refresh** — stating it as a flat "one
+call" would be an overstatement. Each row then reads its own
 answer out of the single result set (`probeVerdictFromSet`), and every
 rule there is keyed on that row's own path and its own ancestors, so one
 row's entries cannot be misattributed to another's.
@@ -753,8 +793,8 @@ file exactly as happily as a listed one. **Adding the flag back re-opens
 the data-loss bug**, which is why `tests/commands.test.ts` pins its
 absence. The builder takes a **path list** rather than one path, because
 both callers pass several: the execution-time guard passes the leaf and
-its ancestors, and the refresh probe passes the union across every
-staged-deletion row.
+its ancestors that are not directories, and the refresh probe passes the
+union across every deleted row, staged or unstaged.
 
 ##### A directory at the path counts too — and the same fact is what makes ancestors safe
 
@@ -776,7 +816,7 @@ everything.
 
 ##### The probe runs in the refresh, not at the check-sites
 
-`probeStagedDeletions()` fills `recreatedPaths` inside `refresh()`, under
+`probeDeletions()` fills `recreatedPaths` inside `refresh()`, under
 the same `configGeneration` guard as the status read, so **all three
 check-sites stay synchronous**. `showRowMenu()` returns a boolean the
 keyboard entrance uses to decide whether it consumed the key, and the

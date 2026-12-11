@@ -7,14 +7,15 @@ import {
   confirmCopy,
   occupancyVerdict,
   parseWorktreeProbe,
+  probePathspecs,
   probeVerdict,
   probeVerdictFromSet,
   refusalNotice,
+  resetCollides,
   respellFromEntries,
   restoreTouchedPaths,
   rowMenuItems,
-  rowOpenable,
-  stagedDeletionCollides
+  rowOpenable
 } from "../src/menu";
 import type { CommitFile } from "../src/log";
 import type {
@@ -500,10 +501,10 @@ const untrackedSamePath: FileChange = {
   area: "untracked"
 };
 
-describe("stagedDeletionCollides", () => {
+describe("resetCollides", () => {
   it("is TRUE when an untracked row shares the staged deletion's path", () => {
     expect(
-      stagedDeletionCollides(
+      resetCollides(
         deletedStaged,
         status({ staged: [deletedStaged], untracked: [untrackedSamePath] })
       )
@@ -512,7 +513,7 @@ describe("stagedDeletionCollides", () => {
 
   it("is FALSE for a plain staged deletion with no file recreated", () => {
     expect(
-      stagedDeletionCollides(deletedStaged, status({ staged: [deletedStaged] }))
+      resetCollides(deletedStaged, status({ staged: [deletedStaged] }))
     ).toBe(false);
   });
 
@@ -528,7 +529,7 @@ describe("stagedDeletionCollides", () => {
       { path: "a.md", kind: "untracked", area: "untracked" }
     ];
     expect(
-      stagedDeletionCollides(deletedStaged, status({ untracked: near }))
+      resetCollides(deletedStaged, status({ untracked: near }))
     ).toBe(false);
   });
 
@@ -540,7 +541,7 @@ describe("stagedDeletionCollides", () => {
     // restore of `notes/a.md`. An exact `u.path === change.path`
     // comparison returned false here.
     expect(
-      stagedDeletionCollides(
+      resetCollides(
         deletedStaged,
         status({
           staged: [deletedStaged],
@@ -557,7 +558,7 @@ describe("stagedDeletionCollides", () => {
       area: "staged"
     };
     expect(
-      stagedDeletionCollides(
+      resetCollides(
         deep,
         status({
           staged: [deep],
@@ -574,7 +575,7 @@ describe("stagedDeletionCollides", () => {
     // Refusing on those would disarm Reset on the ordinary shape of this
     // entire feature.
     expect(
-      stagedDeletionCollides(
+      resetCollides(
         deletedStaged,
         status({
           staged: [deletedStaged],
@@ -589,13 +590,55 @@ describe("stagedDeletionCollides", () => {
     ).toBe(false);
   });
 
-  it("is FALSE for every row kind that is not a staged deletion", () => {
-    // The question is only ever asked of the ONE mechanism that restores
-    // from HEAD over the working tree. A normal reset comes from the
-    // index and has no such hazard, so an untracked row sharing a path
-    // with (say) an unstaged deletion must not disarm it.
+  it("is TRUE for an UNSTAGED deletion too — `checkout --` clobbers the same way", () => {
+    // Issue #1: the unstaged deletion's reset recreates the file and its
+    // parent folders with force, exactly as the staged restore does.
+    const unstaged = change("deleted", "unstaged");
+    expect(
+      resetCollides(unstaged, status({ untracked: [untrackedSamePath] }))
+    ).toBe(true);
+    // And an untracked FILE where a parent folder must go.
+    const atParent: FileChange = {
+      path: "notes",
+      kind: "untracked",
+      area: "untracked"
+    };
+    expect(resetCollides(unstaged, status({ untracked: [atParent] }))).toBe(
+      true
+    );
+    expect(resetCollides(unstaged, status({ unstaged: [unstaged] }))).toBe(
+      false
+    );
+  });
+
+  it("is TRUE for a STAGED row whose working file was deleted (`AD`)", () => {
+    // Its Reset is the same `checkout --`, so it recreates the file just
+    // as the deleted row beside it would.
+    const added = change("added", "staged");
+    const gone = change("deleted", "unstaged");
+    const atParent: FileChange = {
+      path: "notes",
+      kind: "untracked",
+      area: "untracked"
+    };
+    expect(
+      resetCollides(
+        added,
+        status({ staged: [added], unstaged: [gone], untracked: [atParent] })
+      )
+    ).toBe(true);
+    // Without the unstaged deletion its file is on disk, and Reset only
+    // discards its edits.
+    expect(
+      resetCollides(added, status({ staged: [added], untracked: [atParent] }))
+    ).toBe(false);
+  });
+
+  it("is FALSE for every row whose own file is on disk", () => {
+    // A reset that rewrites a file already at the path writes no parent
+    // folder and has no untracked occupant to clobber, so an untracked
+    // row sharing its path must not disarm it.
     const kinds: FileChange[] = [
-      change("deleted", "unstaged"),
       change("modified", "unstaged"),
       change("modified", "staged"),
       change("untracked", "untracked"),
@@ -603,13 +646,13 @@ describe("stagedDeletionCollides", () => {
     ];
     for (const c of kinds) {
       expect(
-        stagedDeletionCollides(c, status({ untracked: [untrackedSamePath] }))
+        resetCollides(c, status({ untracked: [untrackedSamePath] }))
       ).toBe(false);
     }
   });
 
   it("is FALSE when the status is null — nothing is known, nothing is claimed", () => {
-    expect(stagedDeletionCollides(deletedStaged, null)).toBe(false);
+    expect(resetCollides(deletedStaged, null)).toBe(false);
   });
 });
 
@@ -652,7 +695,25 @@ describe("rowMenuItems on a COLLIDED staged deletion", () => {
       "reset",
       "remove"
     ]);
-    expect(actions2(change("deleted", "unstaged"), s)).toEqual(["reset"]);
+    expect(actions2(change("deleted", "unstaged"), s)).toEqual([]);
+    // A deletion elsewhere in the tree leaves an unrelated deletion's
+    // Reset in place.
+    const elsewhere: FileChange = {
+      path: "other/b.md",
+      kind: "deleted",
+      area: "unstaged"
+    };
+    expect(actions2(elsewhere, s)).toEqual(["reset"]);
+  });
+
+  it("withholds Reset — and only Reset — from an `AD` row whose restore collides", () => {
+    const added = change("added", "staged");
+    const s = status({
+      staged: [added],
+      unstaged: [change("deleted", "unstaged")],
+      untracked: [{ path: "notes", kind: "untracked", area: "untracked" }]
+    });
+    expect(actions2(added, s)).toEqual(["open", "remove"]);
   });
 });
 
@@ -870,7 +931,7 @@ describe("chunkPathspecs", () => {
   });
 });
 
-describe("stagedDeletionCollides with the probe source", () => {
+describe("resetCollides with the probe source", () => {
   const ignoredRow: FileChange = {
     path: ".obsidian/app.json",
     kind: "deleted",
@@ -883,9 +944,9 @@ describe("stagedDeletionCollides with the probe source", () => {
     // for an ignored recreation, and a status-only guard answers `false`
     // for it.
     const s = status({ staged: [ignoredRow], untracked: [] });
-    expect(stagedDeletionCollides(ignoredRow, s)).toBe(false);
+    expect(resetCollides(ignoredRow, s)).toBe(false);
     expect(
-      stagedDeletionCollides(ignoredRow, s, new Set([".obsidian/app.json"]))
+      resetCollides(ignoredRow, s, new Set([".obsidian/app.json"]))
     ).toBe(true);
   });
 
@@ -901,7 +962,7 @@ describe("stagedDeletionCollides with the probe source", () => {
     // that ran and found nothing — otherwise adding the probe would have
     // silently replaced the status-based guard rather than extending it.
     expect(
-      stagedDeletionCollides(
+      resetCollides(
         deletedStaged,
         status({ staged: [deletedStaged], untracked: [untrackedSamePath] }),
         new Set()
@@ -914,7 +975,7 @@ describe("stagedDeletionCollides with the probe source", () => {
     // a failed probe. The guard falls back to the status-only behaviour
     // rather than to 'safe'.
     expect(
-      stagedDeletionCollides(
+      resetCollides(
         deletedStaged,
         status({ staged: [deletedStaged], untracked: [untrackedSamePath] }),
         null
@@ -925,28 +986,39 @@ describe("stagedDeletionCollides with the probe source", () => {
   it("is TRUE from the probe even when the status is null entirely", () => {
     // The probe is an independent source, not a filter on the status.
     expect(
-      stagedDeletionCollides(deletedStaged, null, new Set(["notes/a.md"]))
+      resetCollides(deletedStaged, null, new Set(["notes/a.md"]))
     ).toBe(true);
   });
 
-  it("is FALSE for a non-staged-deletion row even with a probe hit", () => {
-    // The kind/area gate comes FIRST and the probe cannot reopen it: a
-    // normal reset restores from the index and has no overwrite hazard,
-    // so an occupied path must not disarm it.
+  it("is TRUE for an UNSTAGED deletion with a probe hit", () => {
+    // An ignored file or folder in the way of `checkout --` is invisible
+    // to `status` exactly as it is for the staged restore.
+    expect(
+      resetCollides(
+        change("deleted", "unstaged"),
+        null,
+        new Set(["notes/a.md"])
+      )
+    ).toBe(true);
+  });
+
+  it("is FALSE for a row whose own file is on disk, even with a probe hit", () => {
+    // The kind gate comes FIRST and the probe cannot reopen it: a reset
+    // that rewrites a file already at the path has no untracked occupant
+    // to overwrite, so an occupied path must not disarm it.
     for (const c of [
-      change("deleted", "unstaged"),
       change("modified", "unstaged"),
       change("untracked", "untracked")
     ]) {
       expect(
-        stagedDeletionCollides(c, null, new Set(["notes/a.md"]))
+        resetCollides(c, null, new Set(["notes/a.md"]))
       ).toBe(false);
     }
   });
 
   it("is FALSE when the probe names only an unrelated path", () => {
     expect(
-      stagedDeletionCollides(
+      resetCollides(
         deletedStaged,
         status({ staged: [deletedStaged] }),
         new Set(["other/b.md"])
@@ -1243,5 +1315,27 @@ describe("refusalNotice — the OCCUPIED case", () => {
 
   it("still says nothing when the verdict is clear, on-disk name or not", () => {
     expect(refusalNotice("Readme.md", "clear", "readme.md")).toBeNull();
+  });
+});
+
+describe("probePathspecs", () => {
+  it("drops ancestors that are ordinary directories, and only those", () => {
+    const dirs = new Set(["a", "a/b"]);
+    expect(probePathspecs("a/b/c/d.md", (p) => dirs.has(p))).toEqual([
+      "a/b/c",
+      "a/b/c/d.md"
+    ]);
+  });
+
+  it("keeps the leaf even when it is a directory — that IS a collision", () => {
+    expect(probePathspecs("notes/a.md", () => true)).toEqual(["notes/a.md"]);
+  });
+
+  it("keeps every ancestor when nothing can be confirmed a directory", () => {
+    expect(probePathspecs("notes/deep/a.md", () => false)).toEqual([
+      "notes",
+      "notes/deep",
+      "notes/deep/a.md"
+    ]);
   });
 });

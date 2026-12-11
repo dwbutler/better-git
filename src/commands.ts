@@ -164,6 +164,12 @@ export function rmCachedPathsArgs(paths: string[]): string[] {
  * index-never still holds everywhere it is used, which is what keeps a
  * staged-only modification's reset a no-op rather than a surprise
  * unstage.
+ *
+ * When the file is MISSING from the working tree (an unstaged deletion,
+ * or `AD`), this command recreates it and any parent folder with force,
+ * unlinking whatever untracked file or folder is in the way. Like
+ * restoreStagedDeletionArgs it checks nothing itself; `view.ts` runs the
+ * collision guard first in that case (`runReset`).
  */
 export function resetArgs(path: string): string[] {
   return ["checkout", "--", path];

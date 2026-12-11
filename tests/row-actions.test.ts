@@ -97,7 +97,7 @@ interface Options {
   /** What the git runner answers. Default: success. */
   gitResult?: GitResult;
   /**
-   * Per-argv git answers, for the probe wiring: `probeStagedDeletions`
+   * Per-argv git answers, for the probe wiring: `probeDeletions`
    * must get DIFFERENT stdout per path, which the single `gitResult`
    * above cannot express. Returning undefined falls through to it.
    */
@@ -106,7 +106,7 @@ interface Options {
   runner?: null;
   /**
    * The view's parsed `GitStatus`. Only the staged-deletion collision
-   * check reads it (`stagedDeletionCollides`), and it defaults to null —
+   * check reads it (`resetCollides`), and it defaults to null —
    * which that predicate treats as "no collision known", so every
    * pre-existing case keeps its meaning.
    */
@@ -765,9 +765,11 @@ describe("staged-deletion reset — a PURE git operation", () => {
     expect(h.calls.refreshes).toBe(0);
   });
 
-  it("an UNSTAGED deletion still takes the ordinary reset path", async () => {
+  it("an UNSTAGED deletion still restores from the INDEX, after the live probe", async () => {
     // The narrowed rule must not leak: every other row kind still
-    // restores from the INDEX via `checkout --`.
+    // restores from the INDEX via `checkout --`. Since issue #1 an
+    // unstaged deletion runs the same live collision probe first, because
+    // `checkout --` recreates the file and its parent folders with force.
     const h = makeView();
     const unstagedDeletion: FileChange = {
       path: "notes/gone.md",
@@ -777,14 +779,160 @@ describe("staged-deletion reset — a PURE git operation", () => {
     runRowAction(h.view, RESET_ITEM, unstagedDeletion);
     confirmLastModal();
     await h.settle();
-    expect(h.calls.git).toEqual([["checkout", "--", "notes/gone.md"]]);
+    expect(h.calls.git).toEqual([
+      ["ls-files", "--others", "-z", "--", "notes", "notes/gone.md"],
+      ["checkout", "--", "notes/gone.md"]
+    ]);
+  });
+
+  it("an UNSTAGED deletion is REFUSED when the live probe finds something in the way", async () => {
+    const h = makeView({
+      gitResultFor: (args) =>
+        args[0] === "ls-files"
+          ? { ok: true, stdout: "notes\0" }
+          : undefined
+    });
+    Notice.clear();
+    runRowAction(h.view, RESET_ITEM, {
+      path: "notes/gone.md",
+      kind: "deleted",
+      area: "unstaged"
+    });
+    confirmLastModal();
+    await h.settle();
+    // The probe ran; the checkout did not.
+    expect(h.calls.git).toEqual([
+      ["ls-files", "--others", "-z", "--", "notes", "notes/gone.md"]
+    ]);
+    expect(Notice.messages).toHaveLength(1);
+    expect(Notice.messages[0]).toContain("notes exists and is not a folder");
+  });
+
+  it("an UNSTAGED deletion whose collision is already known opens NO modal", async () => {
+    const row: FileChange = {
+      path: "notes/gone.md",
+      kind: "deleted",
+      area: "unstaged"
+    };
+    const h = makeView({
+      status: {
+        branch: "main",
+        upstream: null,
+        ab: null,
+        staged: [],
+        unstaged: [row],
+        untracked: [{ path: "notes", kind: "untracked", area: "untracked" }],
+        conflicted: []
+      }
+    });
+    Notice.clear();
+    const before = opened.length;
+    runRowAction(h.view, RESET_ITEM, row);
+    await h.settle();
+    expect(opened.length).toBe(before);
+    expect(h.calls.git).toEqual([]);
+    expect(Notice.messages).toEqual([
+      refusalNotice("notes/gone.md", "collided")
+    ]);
+  });
+
+  /** A real repo root holding `notes/a.md`, so the row's file is on disk. */
+  function rootWithFile(): string {
+    const root = mkdtempSync(join(tmpdir(), "bg-reset-"));
+    mkdirSync(join(root, "notes"));
+    writeFileSync(join(root, "notes/a.md"), "EDITED\n");
+    return root;
+  }
+
+  it("a MODIFIED row with its file on disk runs no probe", async () => {
+    // Only a reset that brings back a MISSING file is guarded; every
+    // other tracked reset is the single checkout it always was.
+    const root = rootWithFile();
+    const h = makeView({ repoRoot: root });
+    runRowAction(h.view, RESET_ITEM, {
+      path: "notes/a.md",
+      kind: "modified",
+      area: "unstaged"
+    });
+    confirmLastModal();
+    await h.settle();
+    expect(h.calls.git).toEqual([["checkout", "--", "notes/a.md"]]);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("a MODIFIED row whose file VANISHED since the refresh is checked live", async () => {
+    // The cached status still says "modified", but the file is gone and
+    // a file named `notes` sits where its folder was. The choice to check
+    // is made from the disk at execution time, so the probe runs and the
+    // checkout does not.
+    const root = mkdtempSync(join(tmpdir(), "bg-reset-"));
+    writeFileSync(join(root, "notes"), "PRECIOUS\n");
+    const h = makeView({
+      repoRoot: root,
+      gitResultFor: (args) =>
+        args[0] === "ls-files" ? { ok: true, stdout: "notes\0" } : undefined
+    });
+    Notice.clear();
+    runRowAction(h.view, RESET_ITEM, {
+      path: "notes/a.md",
+      kind: "modified",
+      area: "unstaged"
+    });
+    confirmLastModal();
+    await h.settle();
+    expect(h.calls.git).toEqual([
+      ["ls-files", "--others", "-z", "--", "notes", "notes/a.md"]
+    ]);
+    expect(Notice.messages[0]).toContain("notes exists and is not a folder");
+    expect(readFileSync(join(root, "notes"), "utf8")).toBe("PRECIOUS\n");
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("a modified SUBMODULE (a folder at the leaf) resets without a probe", async () => {
+    // On a row that is not deleted, a folder at the path is the
+    // submodule itself, not an obstruction.
+    const root = mkdtempSync(join(tmpdir(), "bg-reset-"));
+    mkdirSync(join(root, "sub"));
+    const h = makeView({ repoRoot: root });
+    runRowAction(h.view, RESET_ITEM, {
+      path: "sub",
+      kind: "modified",
+      area: "unstaged"
+    });
+    confirmLastModal();
+    await h.settle();
+    expect(h.calls.git).toEqual([["checkout", "--", "sub"]]);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("a MODIFIED row reached through a SYMLINKED parent is checked live", async () => {
+    // `checkout --` would replace the symlink `notes` with a real folder,
+    // so a file found through it does not count as the row's own.
+    const root = mkdtempSync(join(tmpdir(), "bg-reset-"));
+    mkdirSync(join(root, "elsewhere"));
+    writeFileSync(join(root, "elsewhere/a.md"), "THERE\n");
+    symlinkSync(join(root, "elsewhere"), join(root, "notes"));
+    const h = makeView({ repoRoot: root });
+    Notice.clear();
+    runRowAction(h.view, RESET_ITEM, {
+      path: "notes/a.md",
+      kind: "modified",
+      area: "unstaged"
+    });
+    confirmLastModal();
+    await h.settle();
+    expect(h.calls.git[0][0]).toBe("ls-files");
+    expect(h.calls.git.some((a) => a[0] === "checkout")).toBe(false);
+    expect(Notice.messages[0]).toContain("notes exists and is not a folder");
+    rmSync(root, { recursive: true, force: true });
   });
 
   it("a staged MODIFICATION's reset still never touches the index", async () => {
     // The no-unstage guarantee, asserted at the dispatch rather than
     // only at the argv builder: a staged-only row's reset is a checkout
     // from the index — a no-op — and must not have become an unstage.
-    const h = makeView();
+    const root = rootWithFile();
+    const h = makeView({ repoRoot: root });
     const stagedMod: FileChange = {
       path: "notes/a.md",
       kind: "modified",
@@ -795,6 +943,7 @@ describe("staged-deletion reset — a PURE git operation", () => {
     await h.settle();
     expect(h.calls.git).toEqual([["checkout", "--", "notes/a.md"]]);
     expect(h.calls.git[0]).not.toContain("--staged");
+    rmSync(root, { recursive: true, force: true });
   });
 });
 
@@ -1037,7 +1186,7 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
     });
 
     /**
-     * THE WIRING ITSELF — `probeStagedDeletions()`.
+     * THE WIRING ITSELF — `probeDeletions()`.
      *
      * The cases above hand `recreatedPaths` to the view directly, which
      * proves the GUARD reads it but says nothing about whether anything
@@ -1046,16 +1195,16 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
      * and these close it. Without them the probe could be wired to
      * nothing and every other test in this file would still pass.
      */
-    describe("probeStagedDeletions fills the field", () => {
+    describe("probeDeletions fills the field", () => {
       const probe = (
         view: GitView,
         status: GitStatus
       ): Promise<ReadonlySet<string>> =>
         (
           view as unknown as {
-            probeStagedDeletions(s: GitStatus): Promise<ReadonlySet<string>>;
+            probeDeletions(s: GitStatus): Promise<ReadonlySet<string>>;
           }
-        ).probeStagedDeletions(status);
+        ).probeDeletions(status);
 
       it("runs ONE ls-files for the WHOLE set, and none otherwise", async () => {
         const h = makeView({});
@@ -1068,13 +1217,15 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
             // Not a deletion: must not be probed.
             { path: "b.md", kind: "modified", area: "staged" }
           ],
+          // An UNSTAGED deletion is probed too: its `checkout --` writes
+          // the same paths with the same force (issue #1).
           unstaged: [{ path: "c.md", kind: "deleted", area: "unstaged" }],
           untracked: [],
           conflicted: []
         };
         await probe(h.view, status);
         expect(h.calls.git).toEqual([
-          ["ls-files", "--others", "-z", "--", "a.md"]
+          ["ls-files", "--others", "-z", "--", "a.md", "c.md"]
         ]);
       });
 
@@ -1148,7 +1299,7 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
         expect(found.has("x/y.md")).toBe(false);
       });
 
-      it("makes NO git call when there is no staged deletion", async () => {
+      it("makes NO git call when there is no deletion", async () => {
         // The common status. The probe must cost nothing there.
         const h = makeView({});
         await probe(h.view, {
@@ -1274,7 +1425,7 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
        * `refresh()` must ACTUALLY STORE the probe's answer.
        *
        * Everything above proves the guard reads `recreatedPaths` and
-       * that `probeStagedDeletions` computes it. Neither notices if the
+       * that `probeDeletions` computes it. Neither notices if the
        * refresh drops the result on the floor — deleting the
        * `this.recreatedPaths = ...` assignment left all of them green,
        * which is precisely the "test that passes against the bug" this

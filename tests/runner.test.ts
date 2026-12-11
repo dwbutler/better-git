@@ -29,11 +29,12 @@ import {
 import {
   collidesWithProbe,
   parseWorktreeProbe,
+  probePathspecs,
   probeVerdict,
   refusalNotice,
+  resetCollides,
   restoreTouchedPaths,
-  rowMenuItems,
-  stagedDeletionCollides
+  rowMenuItems
 } from "../src/menu";
 import type { FileChange } from "../src/status";
 import { parseStatus } from "../src/status";
@@ -426,7 +427,7 @@ describe("staged-deletion restore (real git)", () => {
       // Claim 3 — the fix, wired to the REAL status rather than a
       // hand-built fixture. This is the join the unit tests cannot make:
       // that what `parseStatus` actually produces for this repo is what
-      // `stagedDeletionCollides` actually refuses on.
+      // `resetCollides` actually refuses on.
       const dir = recreated();
       const runner = new GitRunner(dir);
       const res = await runner.run(statusArgs());
@@ -437,7 +438,7 @@ describe("staged-deletion restore (real git)", () => {
       if (!parsed.ok) return;
 
       const row = parsed.status.staged[0];
-      expect(stagedDeletionCollides(row, parsed.status)).toBe(true);
+      expect(resetCollides(row, parsed.status)).toBe(true);
       expect(rowMenuItems(row, parsed.status)).toEqual([]);
 
       // And the file on disk is untouched, because nothing ran.
@@ -460,7 +461,7 @@ describe("staged-deletion restore (real git)", () => {
       const parsed = parseStatus(res.stdout);
       if (!parsed.ok) return;
       const row = parsed.status.staged.find((c) => c.path === "notes/a.md")!;
-      expect(stagedDeletionCollides(row, parsed.status)).toBe(false);
+      expect(resetCollides(row, parsed.status)).toBe(false);
       expect(rowMenuItems(row, parsed.status).map((i) => i.action)).toEqual([
         "reset"
       ]);
@@ -494,7 +495,7 @@ describe("staged-deletion restore (real git)", () => {
  * Every test here drives the PANE'S ACTUAL PIPELINE
  * (`statusArgs` -> `parseStatus`, `worktreeCollisionProbeArgs` ->
  * `parseWorktreeProbe` -> `collidesWithProbe`, then
- * `stagedDeletionCollides`/`rowMenuItems`) rather than a hand-built
+ * `resetCollides`/`rowMenuItems`) rather than a hand-built
  * fixture. A `GitStatus` literal cannot fail this way: the whole defect
  * was a disagreement between what git emits and what the fixtures
  * assumed it emits, so only real git can hold the two together.
@@ -548,7 +549,7 @@ describe("staged deletion whose recreated path is IGNORED (real git)", () => {
     return parsed.status;
   }
 
-  /** The pane's own probe, for one path — what `probeStagedDeletions` does. */
+  /** The pane's own probe, for one path — what `probeDeletions` does. */
   async function paneProbe(
     runner: GitRunner,
     path: string
@@ -590,7 +591,7 @@ describe("staged deletion whose recreated path is IGNORED (real git)", () => {
     const status = await paneStatus(new GitRunner(dir));
     const row = status.staged.find((c) => c.path === ".obsidian/app.json")!;
 
-    expect(stagedDeletionCollides(row, status)).toBe(false);
+    expect(resetCollides(row, status)).toBe(false);
   });
 
   it("the restore DESTROYS the ignored file — characterising the hazard", async () => {
@@ -625,7 +626,7 @@ describe("staged deletion whose recreated path is IGNORED (real git)", () => {
     const recreated = await paneProbe(runner, ".obsidian/app.json");
 
     expect(recreated.has(".obsidian/app.json")).toBe(true);
-    expect(stagedDeletionCollides(row, status, recreated)).toBe(true);
+    expect(resetCollides(row, status, recreated)).toBe(true);
     expect(rowMenuItems(row, status, recreated)).toEqual([]);
 
     // Nothing ran, so the user's file is untouched.
@@ -647,7 +648,7 @@ describe("staged deletion whose recreated path is IGNORED (real git)", () => {
     const recreated = await paneProbe(runner, ".obsidian/app.json");
 
     expect(recreated.size).toBe(0);
-    expect(stagedDeletionCollides(row, status, recreated)).toBe(false);
+    expect(resetCollides(row, status, recreated)).toBe(false);
     expect(rowMenuItems(row, status, recreated).map((i) => i.action)).toEqual([
       "reset"
     ]);
@@ -858,7 +859,7 @@ describe("staged deletion whose recreated path is IGNORED (real git)", () => {
 
     const status = await paneStatus(runner);
     const row = status.staged.find((c) => c.path === "build/tracked.md")!;
-    expect(stagedDeletionCollides(row, status, recreated)).toBe(false);
+    expect(resetCollides(row, status, recreated)).toBe(false);
     expect(rowMenuItems(row, status, recreated).map((i) => i.action)).toEqual([
       "reset"
     ]);
@@ -1239,7 +1240,7 @@ describe("case-only collision (real git)", () => {
     // git DOES report both rows — and their paths differ in case, which
     // is precisely what defeats `===`.
     expect(parsed.status.staged.map((c) => c.path)).toContain("Readme.md");
-    expect(stagedDeletionCollides(ROW, parsed.status, null)).toBe(false);
+    expect(resetCollides(ROW, parsed.status, null)).toBe(false);
 
     // And the targeted probe comes back EMPTY for the staged path.
     const probe = await runner.run(
@@ -1842,13 +1843,258 @@ describe("ancestor collision (real git)", () => {
     const parsed = parseStatus(statusRes).status;
     const found = await (
       view as unknown as {
-        probeStagedDeletions(s: typeof parsed): Promise<ReadonlySet<string>>;
+        probeDeletions(s: typeof parsed): Promise<ReadonlySet<string>>;
       }
-    ).probeStagedDeletions(parsed);
+    ).probeDeletions(parsed);
 
     expect(found.has("notes/a.md")).toBe(true);
     // And so the menu withholds the item entirely.
     expect(rowMenuItems(row("notes/a.md"), parsed, found)).toEqual([]);
+    rmSync(dir, { recursive: true, force: true });
+  });
+});
+
+/**
+ * Issue #1: the UNSTAGED-deletion reset (`checkout -- <path>`) recreates
+ * the file and its parent folders with force, exactly as the staged
+ * restore does, so anything untracked in the way was deleted with no
+ * trash. These run the pane's own `runReset` against real git, for both
+ * reproductions in the issue and for the `AD` row that resets through
+ * the same command.
+ */
+describe("unstaged-deletion reset (real git)", () => {
+  /** `<leaf>` committed, then deleted from the working tree only. */
+  function unstagedDeletionRepo(leaf: string): string {
+    const dir = mkdtempSync(join(tmpdir(), "dgit-unstaged-del-"));
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    mkdirSync(join(dir, leaf, ".."), { recursive: true });
+    writeFileSync(join(dir, leaf), "COMMITTED\n");
+    execFileSync("git", ["add", "--all"], { cwd: dir });
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "user.email=test@example.com",
+        "-c",
+        "user.name=Test",
+        "commit",
+        "-q",
+        "-m",
+        "init"
+      ],
+      { cwd: dir }
+    );
+    rmSync(join(dir, leaf));
+    return dir;
+  }
+
+  const ROW: FileChange = {
+    path: "notes/a.md",
+    kind: "deleted",
+    area: "unstaged"
+  };
+
+  function parsedStatus(dir: string) {
+    return parseStatus(
+      execFileSync(
+        "git",
+        ["status", "--porcelain=v2", "--branch", "-z", "-uall"],
+        { cwd: dir }
+      ).toString()
+    ).status;
+  }
+
+  /** The pane's real `runReset` and refresh probe, on a real runner. */
+  function viewOn(dir: string): {
+    reset(row: FileChange): void;
+    probe(): Promise<ReadonlySet<string>>;
+    settle(): Promise<void>;
+  } {
+    const view = Object.create(GitView.prototype) as GitView;
+    const bag = view as unknown as Record<string, unknown>;
+    const queue = new SerialQueue();
+    bag.runner = new GitRunner(dir);
+    bag.configGeneration = 0;
+    bag.writes = queue;
+    bag.scheduler = { trigger: () => undefined };
+    bag.repoRoot = dir;
+    // `runReset` reads the status at execution time to spot an `AD` row.
+    bag.status = parsedStatus(dir);
+    const priv = view as unknown as {
+      runReset(c: FileChange): void;
+      probeDeletions(s: unknown): Promise<ReadonlySet<string>>;
+    };
+    return {
+      reset: (row) => priv.runReset(row),
+      probe: () => priv.probeDeletions(parsedStatus(dir)),
+      settle: () => queue.run(async () => undefined)
+    };
+  }
+
+  const porcelain = (dir: string): string =>
+    execFileSync("git", ["status", "--porcelain"], { cwd: dir }).toString();
+
+  describe("a FILE where a parent folder needs to go", () => {
+    function collided(): string {
+      const dir = unstagedDeletionRepo("notes/a.md");
+      rmSync(join(dir, "notes"), { recursive: true, force: true });
+      writeFileSync(join(dir, "notes"), "PRECIOUS\n");
+      expect(porcelain(dir)).toContain(" D notes/a.md");
+      expect(porcelain(dir)).toContain("?? notes");
+      return dir;
+    }
+
+    it("WITHOUT the guard, raw `checkout --` destroys the file", async () => {
+      const dir = collided();
+      const res = await new GitRunner(dir).run(resetArgs("notes/a.md"));
+      expect(res.ok).toBe(true);
+      expect(lstatSync(join(dir, "notes")).isDirectory()).toBe(true);
+      expect(readFileSync(join(dir, "notes/a.md"), "utf8")).toBe(
+        "COMMITTED\n"
+      );
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("WITH the guard, the file SURVIVES and the Notice names it", async () => {
+      const dir = collided();
+      const h = viewOn(dir);
+      Notice.clear();
+      h.reset(ROW);
+      await h.settle();
+      expect(readFileSync(join(dir, "notes"), "utf8")).toBe("PRECIOUS\n");
+      expect(porcelain(dir)).toContain(" D notes/a.md");
+      expect(Notice.messages).toHaveLength(1);
+      expect(Notice.messages[0]).toContain("notes exists and is not a folder");
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("the refresh probe marks the row and the menu withholds Reset", async () => {
+      const dir = collided();
+      const found = await viewOn(dir).probe();
+      expect(found.has("notes/a.md")).toBe(true);
+      expect(rowMenuItems(ROW, parsedStatus(dir), found)).toEqual([]);
+      rmSync(dir, { recursive: true, force: true });
+    });
+  });
+
+  describe("a FOLDER where the file needs to go", () => {
+    function collided(): string {
+      const dir = unstagedDeletionRepo("notes/a.md");
+      mkdirSync(join(dir, "notes/a.md"), { recursive: true });
+      writeFileSync(join(dir, "notes/a.md/keep.txt"), "PRECIOUS\n");
+      expect(porcelain(dir)).toContain(" D notes/a.md");
+      return dir;
+    }
+
+    it("WITHOUT the guard, raw `checkout --` destroys the folder and its contents", async () => {
+      const dir = collided();
+      const res = await new GitRunner(dir).run(resetArgs("notes/a.md"));
+      expect(res.ok).toBe(true);
+      expect(lstatSync(join(dir, "notes/a.md")).isFile()).toBe(true);
+      expect(existsSync(join(dir, "notes/a.md/keep.txt"))).toBe(false);
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("WITH the guard, the folder and its contents SURVIVE", async () => {
+      const dir = collided();
+      const h = viewOn(dir);
+      Notice.clear();
+      h.reset(ROW);
+      await h.settle();
+      expect(readFileSync(join(dir, "notes/a.md/keep.txt"), "utf8")).toBe(
+        "PRECIOUS\n"
+      );
+      expect(porcelain(dir)).toContain(" D notes/a.md");
+      expect(Notice.messages).toHaveLength(1);
+      expect(Notice.messages[0]).toContain("Cannot restore notes/a.md");
+      rmSync(dir, { recursive: true, force: true });
+    });
+
+    it("the refresh probe marks the row and the menu withholds Reset", async () => {
+      const dir = collided();
+      const found = await viewOn(dir).probe();
+      expect(found.has("notes/a.md")).toBe(true);
+      expect(rowMenuItems(ROW, parsedStatus(dir), found)).toEqual([]);
+      rmSync(dir, { recursive: true, force: true });
+    });
+  });
+
+  it("an `AD` row's Reset is guarded too: the file at the parent SURVIVES", async () => {
+    // Staged as a new file, then its working copy deleted and a file put
+    // where its folder was. The staged row's Reset is the same
+    // `checkout --`, and recreates `notes/` just the same.
+    const dir = mkdtempSync(join(tmpdir(), "dgit-ad-"));
+    execFileSync("git", ["init", "-q"], { cwd: dir });
+    mkdirSync(join(dir, "notes"));
+    writeFileSync(join(dir, "notes/a.md"), "STAGED\n");
+    execFileSync("git", ["add", "--all"], { cwd: dir });
+    rmSync(join(dir, "notes"), { recursive: true, force: true });
+    writeFileSync(join(dir, "notes"), "PRECIOUS\n");
+    expect(porcelain(dir)).toContain("AD notes/a.md");
+
+    const added: FileChange = {
+      path: "notes/a.md",
+      kind: "added",
+      area: "staged"
+    };
+    const h = viewOn(dir);
+    const found = await h.probe();
+    expect(rowMenuItems(added, parsedStatus(dir), found).map((i) => i.action))
+      .toEqual(["open", "remove"]);
+
+    Notice.clear();
+    h.reset(added);
+    await h.settle();
+    expect(readFileSync(join(dir, "notes"), "utf8")).toBe("PRECIOUS\n");
+    expect(Notice.messages).toHaveLength(1);
+    expect(Notice.messages[0]).toContain("notes exists and is not a folder");
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("does not list a big IGNORED folder beside the deleted file", async () => {
+    // Unstaged deletions are common in a vault, so the probe runs on most
+    // refreshes. Naming the parent folder as a pathspec made `ls-files
+    // --others` (no `--exclude-standard`) list every ignored file under
+    // it; a real directory cannot be in the way, so it is not named.
+    const dir = unstagedDeletionRepo("vault/notes/a.md");
+    writeFileSync(join(dir, ".gitignore"), "node_modules/\n");
+    mkdirSync(join(dir, "vault/node_modules"), { recursive: true });
+    for (let i = 0; i < 200; i++) {
+      writeFileSync(join(dir, `vault/node_modules/f${i}.js`), "x\n");
+    }
+    const isDir = (p: string): boolean => {
+      try {
+        return lstatSync(join(dir, p)).isDirectory();
+      } catch {
+        return false;
+      }
+    };
+    const specs = probePathspecs("vault/notes/a.md", isDir);
+    expect(specs).toEqual(["vault/notes/a.md"]);
+    const res = await new GitRunner(dir).run(worktreeCollisionProbeArgs(specs));
+    expect(res.ok && res.stdout).toBe("");
+    // And the row stays resettable.
+    const row: FileChange = { ...ROW, path: "vault/notes/a.md" };
+    const found = await viewOn(dir).probe();
+    expect(rowMenuItems(row, parsedStatus(dir), found)).toEqual(
+      rowMenuItems(row)
+    );
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("THE MUST-NOT-BREAK CASE: an ordinary unstaged deletion restores", async () => {
+    // `notes/` is still an ordinary folder (a sibling keeps it), which is
+    // exactly what the restore wants.
+    const dir = unstagedDeletionRepo("notes/a.md");
+    writeFileSync(join(dir, "notes/other.md"), "UNRELATED\n");
+    const h = viewOn(dir);
+    Notice.clear();
+    expect(await h.probe()).toEqual(new Set());
+    h.reset(ROW);
+    await h.settle();
+    expect(readFileSync(join(dir, "notes/a.md"), "utf8")).toBe("COMMITTED\n");
+    expect(porcelain(dir)).toBe("?? notes/other.md\n");
+    expect(Notice.messages).toEqual([]);
     rmSync(dir, { recursive: true, force: true });
   });
 });
