@@ -8,6 +8,7 @@
 import {
   App,
   FileSystemAdapter,
+  Notice,
   Plugin,
   PluginSettingTab,
   Setting,
@@ -68,10 +69,18 @@ export default class BetterGitPlugin extends Plugin implements GitHost {
   // older install left behind, and the first save drops it.
 
   /** Change one switch and persist. `data.json` is first written here —
-   *  an install that never touches the settings tab never has one. */
+   *  an install that never touches the settings tab never has one.
+   *  Not part of the public API contract below, and neither is
+   *  `settings`: both may change without a major version. */
   async updateSettings(patch: Partial<BetterGitSettings>): Promise<void> {
     this.settings = { ...this.settings, ...patch };
-    await this.saveData(this.settings);
+    try {
+      await this.saveData(this.settings);
+    } catch {
+      // The switch is on for this session either way; say that it will
+      // not survive a restart rather than failing silently.
+      new Notice("Better Git could not save its settings.");
+    }
   }
 
   private async activateGit(): Promise<void> {

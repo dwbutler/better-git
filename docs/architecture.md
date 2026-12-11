@@ -1072,8 +1072,8 @@ therefore reaches the pane through the git-dir `fs.watch` or the
 window-focus / visibilitychange backstop, never through `vault.on`. All
 of them feed one debounced scheduler (`RefreshScheduler`, `watcher.ts`).
 
-Every write — stage, unstage, reset, remove, commit, fetch, pull, push —
-runs one at a time through a serial queue, and is never optimistic: after
+Every write — stage, unstage, reset, remove, commit, pull, push — runs
+one at a time through a serial queue, and is never optimistic: after
 it finishes the pane re-reads git and re-renders the truth.
 
 ## Pull, fetch and the automatic switches
@@ -1085,43 +1085,54 @@ ahead. Everything below is about the other direction.
 ### Pull only fast-forwards
 
 **No pull from this pane — clicked or automatic — can start a merge, start
-a rebase, or leave a conflict.** `pullArgs()` (`commands.ts`) is
+a rebase, or leave a conflict.** A pull is two commands, `fetchArgs()`
+then `fastForwardArgs()` (`commands.ts`):
 
 ```
-git pull --ff-only --no-rebase --no-autostash
+git fetch
+git merge --ff-only --no-autostash --no-overwrite-ignore @{upstream}
 ```
 
-and each flag closes one way the user's own git config could turn a pull
-into something that conflicts:
+It is deliberately **not `git pull`**, and each part closes one way a
+pull could cost the user something:
 
-| Flag | Without it |
+| Choice | Without it |
 |---|---|
-| `--ff-only` | a diverged branch is merged (or, with `pull.ff=false`, always merged) |
-| `--no-rebase` | `pull.rebase=true` can make the pull a rebase |
+| `merge`, not `pull` | `pull.rebase=true` can make a pull a rebase; `merge` cannot rebase. And `pull` does not accept `--no-overwrite-ignore` |
+| `--ff-only` | a diverged branch is merged |
 | `--no-autostash` | `merge.autoStash=true` stashes uncommitted edits, fast-forwards, and re-applies the stash — and the re-apply can conflict |
+| `--no-overwrite-ignore` | an untracked file that is **ignored** is silently replaced when an incoming commit adds one at its path, and nothing holds the old bytes |
 
 What that leaves is a fast-forward, which moves the branch to commits
-that already contain everything local. Git itself refuses it, changing
-nothing, in the two cases where it would lose something: an uncommitted
-edit to a file the incoming commits change, and an untracked file where
-they add one. `tests/sync.test.ts` runs each of these against the real
-git binary — including with `pull.rebase`, `pull.ff` and both autostash
-settings turned on — and asserts that `HEAD`, the working tree and the
-user's bytes are as they were, with no `MERGE_HEAD` or rebase directory.
+that already contain everything local. Git refuses it, changing nothing,
+in the three cases where it would lose something: an uncommitted edit to
+a file the incoming commits change, an untracked file where they add one,
+and — only because of the last flag — an ignored file where they add one.
+That third case is real in a vault: a file ignored on this machine (in
+`.git/info/exclude` or a global excludes file) but committed from
+another. `tests/sync.test.ts` runs every one of these against the real
+git binary and asserts the user's bytes and `HEAD` are as they were; the
+diverged cases also assert a clean tree with no `MERGE_HEAD` or rebase
+directory, with `pull.rebase` and `pull.ff=false` set. The ignored-file
+test has a companion showing that a plain `git pull --ff-only` in the
+same repository does destroy the file, so the hazard is measured.
 
 This differs on purpose from Push, whose benchmark is "exactly what your
 own `git push` would do". A plain `git pull` can leave the repository
 mid-merge, and the pane has no abort or continue control, so the user
 would be stranded in a state only a terminal can finish.
 
-**A diverged branch is reported, not resolved.** `executePull()`
-(`write.ts`) reads both of its distinctions from the repository rather
-than from git's prose: *pulled* versus *already up to date* is whether
-`HEAD` moved, and *diverged* is an ahead-and-behind count in a status
-taken after the failed pull. Git has reworded its cannot-fast-forward
-message between versions (the same trap as the unborn-`HEAD` text below),
-so the message is never matched. The Notice says both sides moved, that
-nothing was changed, and to merge or rebase in a terminal.
+**A diverged branch is reported, not resolved** — and decided from the
+repository, never from git's prose. `executePull()` (`write.ts`) fetches;
+if the fetch fails, that failure is the whole answer, because the counts
+in hand are stale and calling the branch diverged or up to date on them
+would be a guess. Otherwise `executeFastForward()` reads status: nothing
+behind is *already up to date*, ahead-and-behind is *diverged*, and only
+strictly behind attempts the merge. Git has reworded its
+cannot-fast-forward message between versions (the same trap as the
+unborn-`HEAD` text below), so the message is never matched. The diverged
+Notice says both sides moved, that nothing was changed, and to merge or
+rebase in a terminal.
 
 **Pull is enabled whenever there is an upstream to pull from**, not only
 when `↓N` is showing (`pullState()`). The count is only as fresh as the
@@ -1139,10 +1150,18 @@ default), `maybeSync()` (`view.ts`) runs a bare `git fetch`:
 - every five minutes otherwise.
 
 It is skipped when the branch has no upstream, when the window is hidden,
-and while a commit, pull or push is running. It goes through the same
-serial queue as every write. The gap is measured from when the last fetch
-**started**, so a failing fetch waits like any other rather than retrying
-at once.
+and while a commit, pull or push is running. The gap is measured from
+when the last fetch **started**, so a failing fetch waits like any other
+rather than retrying at once.
+
+**The background fetch is the one git command that runs outside the
+serial write queue.** It moves remote-tracking refs and nothing a queued
+write reads, and it can hang for as long as the network likes — an
+unreachable remote, an SSH agent waiting for a touch. Inside the queue,
+every Stage and Commit clicked meanwhile would wait behind a fetch nobody
+asked for. The cost is that a Pull or Push clicked during one can
+occasionally fail on a ref lock; the Notice carries git's message and a
+second click works.
 
 **A failed background fetch raises no Notice** — being offline is
 ordinary, and a Notice every five minutes is not. Instead the header
@@ -1160,18 +1179,19 @@ agent's or a credential helper's.
 
 Off by default, and it acts only while background fetch is on — without a
 fetch there is nothing new to pull. After a successful background fetch,
-inside the same queued operation, the pane re-reads status and pulls only
-if `shouldAutoPull()` says so: an upstream, **behind and not ahead**, and
+a queued operation re-reads status and runs `executeFastForward()` — the
+same second half a clicked Pull runs, with no second fetch — only if
+`shouldAutoPull()` says so: an upstream, **behind and not ahead**, and
 no conflicted rows. A diverged branch is never auto-pulled; the header's
 `↑N ↓N` is the signal, and Pull explains when clicked.
 
 The status is re-read there, rather than taken from the pane, because
 the pane's cached status predates the fetch.
 
-When an automatic pull is refused (the uncommitted-edit and untracked-file
-cases above), it says so in a Notice prefixed `Auto-pull:` **once**, then
-retries quietly on each later fetch and speaks again only if the reason
-changes. A successful one says `Pulled from <upstream>`.
+When an automatic pull is refused (the three cases above), it says so in
+a Notice prefixed `Auto-pull:` **once**, then retries quietly on each
+later fetch. It speaks again if the reason changes, or if the same
+refusal returns after a fetch on which there was nothing to auto-pull. A successful one says `Pulled from <upstream>`.
 
 One thing a fast-forward does do is rewrite files under a running
 Obsidian. Obsidian reloads a note changed on disk, so this is the same
@@ -1182,9 +1202,21 @@ event as any other external edit — but it is why the switch is opt-in.
 Off by default. After a **successful commit made in the pane**,
 `runCommit()` calls the ordinary `runPush()` — same queue, same button
 state, same Notices — if `shouldAutoPush()` allows it: the branch has an
-upstream and that upstream still exists. With the upstream gone, a
-clicked Push recreates the remote branch; doing that unasked would be a
-surprise, so the automatic one does not.
+upstream and git does not already report it gone. With the upstream
+gone, a clicked Push recreates the remote branch; doing that unasked
+would be a surprise, so the automatic one does not.
+
+**That guard is only as good as what git knows.** The pane's fetch does
+not prune (deleting refs unasked is its own surprise), so after a branch
+is deleted on the remote — a merged pull request, typically — the
+tracking ref survives, status still reads `+0 -0`, and the next automatic
+push recreates the branch. It holds only for a clone with
+`fetch.prune=true` or one pruned by hand. Not yet fixed; the fix would be
+to ask the remote (`git ls-remote`) before an automatic push.
+
+The gate reads the upstream, but the push itself is still the bare
+`git push`: where it goes is whatever `push.default` and
+`remote.pushDefault` say, as with a click.
 
 Commits made anywhere else — a terminal, an agent, another plugin — are
 not pushed. A push the remote rejects (it has commits you lack) fails
@@ -1193,12 +1225,15 @@ with git's message exactly as a click would.
 ### Only while the pane is open
 
 All of this lives on the view. With no Git pane open nothing fetches,
-pulls or pushes.
+pulls or pushes. Two Git panes open on one vault each keep their own
+clock and queue, so both fetch and both may announce the same pull.
 
 ## What the plugin stores
 
 Two things. The three switches above are in the plugin's `data.json`
-(`settings.ts`; `main.ts` loads and saves). The file is written the first
+(`settings.ts`; `main.ts` loads and saves — its `settings` field and
+`updateSettings()` are reachable on the plugin instance but are **not**
+part of the public API contract above). The file is written the first
 time a switch is changed, so an install that never opens the settings tab
 has none, and `parseSettings()` honours only real booleans under the
 three known keys. The two rail widths and whether the commit list is open

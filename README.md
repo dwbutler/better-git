@@ -71,11 +71,14 @@ Under Settings → Community plugins → Better Git:
 - **Pull automatically** (off by default). After a background fetch, the
   pane fast-forwards your branch when it is only behind. It cannot cause a
   merge conflict, because it never merges: if you have commits the upstream
-  lacks, or uncommitted edits to a file the new commits change, it pulls
-  nothing and tells you once.
+  lacks, or the new commits touch a file you have uncommitted edits to or
+  would replace an untracked file of yours, it pulls nothing and tells you
+  once.
 - **Push automatically** (off by default). Pushes after each commit you make
   in the pane, when the branch has an upstream. Commits made elsewhere are
-  not pushed.
+  not pushed. If the branch was deleted on the remote (after a merged pull
+  request, say) and you have not pruned, the next automatic push recreates
+  it.
 
 All three act only while the Git pane is open.
 

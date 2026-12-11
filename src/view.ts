@@ -118,6 +118,7 @@ import {
   canCommit,
   executeCapturedWrite,
   executeGitPathsWrite,
+  executeFastForward,
   executeGitWrite,
   executePull,
   fetchDue,
@@ -3397,7 +3398,8 @@ export class GitView extends ItemView {
             // A pull the user asked for always answers, and whatever it
             // says supersedes an earlier auto-pull complaint.
             this.lastAutoPullFailure = null;
-            // Any of these three means the pull's own fetch got through.
+            // Any of these three is only reachable past a fetch that
+            // succeeded (executePull stops at a failed one).
             if (
               outcome.kind === "pulled" ||
               outcome.kind === "up_to_date" ||
@@ -3426,10 +3428,16 @@ export class GitView extends ItemView {
    * fetch that caller insists on, and everything else that could make
    * this the wrong moment is checked here.
    *
-   * It runs through the SAME serial queue as every write, so a fetch
-   * never overlaps a commit, push or pull. It is deliberately silent
-   * about a fetch that fails: being offline is ordinary, and the header
-   * says "fetch failed" instead of a Notice every five minutes.
+   * THE FETCH RUNS OUTSIDE THE WRITE QUEUE. It moves remote-tracking
+   * refs and nothing a queued write reads, and it can hang for as long as
+   * the network likes — an unreachable remote, an SSH agent waiting for a
+   * touch. Inside the queue every Stage and Commit clicked meanwhile
+   * would wait behind a fetch nobody asked for. Only the fast-forward,
+   * which does change the branch and the files, is queued.
+   *
+   * It is deliberately silent about a fetch that fails: being offline is
+   * ordinary, and the header says "fetch failed" instead of a Notice
+   * every five minutes.
    */
   private maybeSync(gapMs: number): void {
     const runner = this.runner;
@@ -3444,45 +3452,20 @@ export class GitView extends ItemView {
     if (!fetchDue(now, this.lastFetchAttempt, gapMs)) return;
     this.lastFetchAttempt = now;
     this.syncInFlight = true;
-    void this.writes
-      .run(() =>
+    void (async () => {
+      const fetched = await runner.run(fetchArgs(), [0], SLOW_TIMEOUT_MS);
+      if (generation !== this.configGeneration) return;
+      this.fetchError = fetched.ok ? null : fetched.message;
+      if (!fetched.ok || !this.plugin.settings.autoPull) return;
+      await this.writes.run(() =>
         executeCapturedWrite(
           generation,
           () => this.configGeneration,
-          async () => {
-            const fetched = await runner.run(
-              fetchArgs(),
-              [0],
-              SLOW_TIMEOUT_MS
-            );
-            this.fetchError = fetched.ok ? null : fetched.message;
-            if (!fetched.ok) return;
-            // Decided on a status read AFTER the fetch, inside the queue:
-            // the pane's cached status predates it and cannot know what
-            // just arrived.
-            const settings = this.plugin.settings;
-            if (!settings.autoPull) return;
-            const res = await runner.run(statusArgs());
-            if (!res.ok) return;
-            const parsed = parseStatus(res.stdout);
-            if (!parsed.ok || !shouldAutoPull(settings, parsed.status)) return;
-            const upstream = parsed.status.upstream;
-            const outcome = await executePull(
-              (args) => runner.run(args),
-              (args) => runner.run(args, [0], SLOW_TIMEOUT_MS)
-            );
-            if (outcome.kind === "pulled") {
-              this.lastAutoPullFailure = null;
-              new Notice(pullNotice(outcome, upstream));
-            } else if (outcome.kind !== "up_to_date") {
-              const text = `Auto-pull: ${pullNotice(outcome, upstream)}`;
-              if (text !== this.lastAutoPullFailure) new Notice(text);
-              this.lastAutoPullFailure = text;
-            }
-          },
+          () => this.autoPull(runner),
           () => {}
         )
-      )
+      );
+    })()
       // Nothing in here is worth an unhandled rejection: the next tick
       // simply tries again.
       .catch(() => undefined)
@@ -3490,6 +3473,37 @@ export class GitView extends ItemView {
         this.syncInFlight = false;
         this.scheduler.trigger();
       });
+  }
+
+  /**
+   * The queued half of a background sync. Decided on a status read HERE,
+   * after the fetch and inside the queue: the pane's cached status
+   * predates the fetch, and a commit may have been queued ahead of this.
+   */
+  private async autoPull(runner: GitRunner): Promise<void> {
+    const settings = this.plugin.settings;
+    const res = await runner.run(statusArgs());
+    if (!res.ok) return;
+    const parsed = parseStatus(res.stdout);
+    if (!parsed.ok) return;
+    if (!shouldAutoPull(settings, parsed.status)) {
+      // Whatever was refused before is no longer what is happening, so
+      // the same refusal, if it comes back, is news again.
+      this.lastAutoPullFailure = null;
+      return;
+    }
+    const upstream = parsed.status.upstream;
+    const outcome = await executeFastForward((args) => runner.run(args));
+    if (outcome.kind === "pulled") {
+      this.lastAutoPullFailure = null;
+      new Notice(pullNotice(outcome, upstream));
+    } else if (outcome.kind === "up_to_date") {
+      this.lastAutoPullFailure = null;
+    } else {
+      const text = `Auto-pull: ${pullNotice(outcome, upstream)}`;
+      if (text !== this.lastAutoPullFailure) new Notice(text);
+      this.lastAutoPullFailure = text;
+    }
   }
 
   private runWrite(label: "Stage" | "Unstage", change: FileChange): void {

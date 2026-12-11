@@ -265,24 +265,36 @@ export function fetchArgs(): string[] {
 }
 
 /**
- * Pull from the configured upstream, FAST-FORWARD ONLY. A fast-forward
- * moves the branch to commits that already contain everything local, so
- * it cannot produce a merge conflict; when the branch has diverged git
- * refuses and changes nothing.
+ * The second half of the pane's pull: after a fetch, move the branch to
+ * its upstream, FAST-FORWARD ONLY. A fast-forward moves the branch to
+ * commits that already contain everything local, so it cannot produce a
+ * merge conflict; when the branch has diverged git refuses and changes
+ * nothing.
  *
- * The other two flags are what keep "cannot conflict" true whatever the
- * user's git config says:
+ * It is `fetch` + `merge`, not `git pull`, for one flag `pull` does not
+ * accept:
  *
- * - `--no-rebase` — with `pull.rebase=true`, older gits let the config
- *   turn a diverged pull into a rebase. Stating it leaves only the
- *   fast-forward.
+ * - `--no-overwrite-ignore` — by default a fast-forward silently
+ *   REPLACES an untracked file that is ignored when an incoming commit
+ *   adds one at that path. Nothing holds the old bytes. With the flag git
+ *   refuses, as it already does for an untracked file that is not
+ *   ignored.
  * - `--no-autostash` — with `merge.autoStash=true` git would stash
  *   uncommitted edits, fast-forward, and re-apply the stash, and that
  *   re-apply CAN conflict. Without it git refuses up front when an
  *   incoming commit touches a file with uncommitted edits.
+ *
+ * `merge` cannot rebase whatever `pull.rebase` says, which is the other
+ * thing using it buys.
  */
-export function pullArgs(): string[] {
-  return ["pull", "--ff-only", "--no-rebase", "--no-autostash"];
+export function fastForwardArgs(): string[] {
+  return [
+    "merge",
+    "--ff-only",
+    "--no-autostash",
+    "--no-overwrite-ignore",
+    "@{upstream}"
+  ];
 }
 
 /**

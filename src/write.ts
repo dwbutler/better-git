@@ -1,5 +1,6 @@
 import {
-  pullArgs,
+  fastForwardArgs,
+  fetchArgs,
   rmCachedArgs,
   rmCachedPathsArgs,
   stageArgs,
@@ -218,39 +219,52 @@ export type PullOutcome =
   | { kind: "failed"; message: string };
 
 /**
- * Run the fast-forward-only pull and say what happened.
+ * Fast-forward to the upstream as it stands in the remote-tracking refs —
+ * no network. The caller has fetched.
  *
- * Both distinctions are read from the repository, not from git's prose:
- * "pulled" versus "already up to date" is whether HEAD moved, and
- * "diverged" is the ahead/behind count in a status taken after the
- * failed pull (which has fetched by then). git has reworded its
- * cannot-fast-forward message between versions, so matching it would
- * break silently on an upgrade.
+ * Every distinction is read from the repository, never from git's prose:
+ * a status taken first says whether there is anything to pull and whether
+ * the branch has diverged, so the merge is only attempted when it is
+ * strictly behind. git has reworded its cannot-fast-forward message
+ * between versions, so matching it would break silently on an upgrade.
  *
- * `runSlow` carries the pull itself, which crosses the network.
+ * When status cannot say (no upstream, upstream gone, status failed) the
+ * merge runs anyway and git's own refusal is what the user reads.
+ */
+export async function executeFastForward(run: RunGit): Promise<PullOutcome> {
+  const status = await run(statusArgs());
+  const parsed = status.ok ? parseStatus(status.stdout) : null;
+  const ab = parsed !== null && parsed.ok ? parsed.status.ab : null;
+  if (ab !== null) {
+    if (ab.behind === 0) return { kind: "up_to_date" };
+    if (ab.ahead > 0) {
+      return { kind: "diverged", ahead: ab.ahead, behind: ab.behind };
+    }
+  }
+  const res = await run(fastForwardArgs());
+  if (res.ok) return { kind: "pulled" };
+  if (res.kind === "timeout") return { kind: "timeout" };
+  return { kind: "failed", message: res.message };
+}
+
+/**
+ * The clicked Pull: fetch, then fast-forward. A fetch that fails is
+ * reported as that failure and nothing else is attempted — the counts in
+ * hand are stale, so calling the branch "diverged" or "up to date" on
+ * them would be a guess. `runSlow` carries the fetch, which crosses the
+ * network.
  */
 export async function executePull(
   run: RunGit,
   runSlow: RunGit
 ): Promise<PullOutcome> {
-  const before = await run(verifyHeadArgs());
-  const res = await runSlow(pullArgs());
-  if (res.ok) {
-    const after = await run(verifyHeadArgs());
-    const moved =
-      !before.ok || !after.ok || before.stdout.trim() !== after.stdout.trim();
-    return { kind: moved ? "pulled" : "up_to_date" };
+  const fetched = await runSlow(fetchArgs());
+  if (!fetched.ok) {
+    return fetched.kind === "timeout"
+      ? { kind: "timeout" }
+      : { kind: "failed", message: fetched.message };
   }
-  if (res.kind === "timeout") return { kind: "timeout" };
-  const status = await run(statusArgs());
-  if (status.ok) {
-    const parsed = parseStatus(status.stdout);
-    const ab = parsed.ok ? parsed.status.ab : null;
-    if (ab !== null && ab.ahead > 0 && ab.behind > 0) {
-      return { kind: "diverged", ahead: ab.ahead, behind: ab.behind };
-    }
-  }
-  return { kind: "failed", message: res.message };
+  return executeFastForward(run);
 }
 
 /** The Notice for a pull's outcome. The one place this text is written. */

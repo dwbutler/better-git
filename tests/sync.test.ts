@@ -15,13 +15,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { fetchArgs, pullArgs, statusArgs } from "../src/commands";
+import { fastForwardArgs, fetchArgs, statusArgs } from "../src/commands";
 import { GitRunner } from "../src/runner";
 import { DEFAULT_SETTINGS, parseSettings } from "../src/settings";
 import { parseStatus } from "../src/status";
 import {
   FETCH_FOCUS_GAP_MS,
   FETCH_INTERVAL_MS,
+  executeFastForward,
   executePull,
   fetchDue,
   pullNotice,
@@ -69,17 +70,18 @@ describe("parseSettings", () => {
   });
 });
 
-describe("fetchArgs / pullArgs", () => {
+describe("fetchArgs / fastForwardArgs", () => {
   it("fetch is bare — no remote, no prune, no all", () => {
     expect(fetchArgs()).toEqual(["fetch"]);
   });
 
-  it("pull is fast-forward only and pins off rebase and autostash", () => {
-    expect(pullArgs()).toEqual([
-      "pull",
+  it("the fast-forward is a merge that cannot merge, stash, or replace an ignored file", () => {
+    expect(fastForwardArgs()).toEqual([
+      "merge",
       "--ff-only",
-      "--no-rebase",
-      "--no-autostash"
+      "--no-autostash",
+      "--no-overwrite-ignore",
+      "@{upstream}"
     ]);
   });
 });
@@ -400,17 +402,21 @@ describe("executePull (real git)", () => {
     git(local, "config", "rebase.autoStash", "true");
     writeFileSync(join(local, "a.md"), "UNSAVED WORK\n");
 
+    const head = git(local, "rev-parse", "HEAD");
+
     const outcome = await pull(local);
 
     expect(outcome.kind).toBe("failed");
     expect(readFileSync(join(local, "a.md"), "utf8")).toBe("UNSAVED WORK\n");
     expect(git(local, "stash", "list")).toBe("");
+    expect(git(local, "rev-parse", "HEAD")).toBe(head);
   });
 
   it("an untracked file where the pull adds one: refused, the file survives", async () => {
     const { local, other } = fixture();
     commit(other, "new.md", "theirs\n", true);
     writeFileSync(join(local, "new.md"), "MINE, UNTRACKED\n");
+    const head = git(local, "rev-parse", "HEAD");
 
     const outcome = await pull(local);
 
@@ -418,6 +424,57 @@ describe("executePull (real git)", () => {
     expect(readFileSync(join(local, "new.md"), "utf8")).toBe(
       "MINE, UNTRACKED\n"
     );
+    expect(git(local, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  /**
+   * The case `git pull` cannot be told to refuse, and the reason the
+   * pane's pull is fetch + merge: an untracked file that is IGNORED here
+   * but committed elsewhere. A plain fast-forward replaces it without a
+   * word, and nothing holds the old bytes.
+   */
+  function ignoredCollision(): { local: string; head: string } {
+    const { local, other } = fixture();
+    writeFileSync(join(other, "state.log"), "theirs\n");
+    git(other, "add", "-f", "--", "state.log");
+    git(other, "commit", "-q", "-m", "add state.log");
+    git(other, "push", "-q");
+    writeFileSync(join(local, ".git", "info", "exclude"), "*.log\n");
+    writeFileSync(join(local, "state.log"), "MINE, IGNORED\n");
+    return { local, head: git(local, "rev-parse", "HEAD") };
+  }
+
+  it("an IGNORED untracked file where the pull adds one: refused, the file survives", async () => {
+    const { local, head } = ignoredCollision();
+
+    const outcome = await pull(local);
+
+    expect(outcome.kind).toBe("failed");
+    expect(readFileSync(join(local, "state.log"), "utf8")).toBe(
+      "MINE, IGNORED\n"
+    );
+    expect(git(local, "rev-parse", "HEAD")).toBe(head);
+  });
+
+  it("the hazard is real: a plain `git pull --ff-only` there destroys the file", () => {
+    const { local } = ignoredCollision();
+    git(local, "pull", "-q", "--ff-only");
+    expect(readFileSync(join(local, "state.log"), "utf8")).toBe("theirs\n");
+  });
+
+  it("remote unreachable while the stale counts read diverged: git's failure, NOT 'diverged'", async () => {
+    const { local, head } = diverge();
+    // The counts are now +1 -1 in the tracking refs, and then the remote
+    // goes away. A pull that classified on those counts would tell the
+    // user to merge, hiding that it never reached the remote.
+    git(local, "fetch", "-q");
+    expect(await ab(local)).toEqual({ ahead: 1, behind: 1 });
+    git(local, "remote", "set-url", "origin", join(local, "..", "gone.git"));
+
+    const outcome = await pull(local);
+
+    expect(outcome.kind).toBe("failed");
+    expectUntouched(local, head);
   });
 
   it("uncommitted edit to an UNRELATED file: pulls, the edit survives", async () => {
@@ -476,5 +533,30 @@ describe("plugin settings persistence", () => {
     expect(bag.saves).toEqual([
       { backgroundFetch: true, autoPull: true, autoPush: false }
     ]);
+  });
+});
+
+describe("executeFastForward (real git) — the automatic pull's half, no network", () => {
+  it("does not fetch: with nothing fetched there is nothing to pull", async () => {
+    const { local, other } = fixture();
+    commit(other, "a.md", "two\n", true);
+    const runner = new GitRunner(local);
+
+    expect(await executeFastForward((args) => runner.run(args))).toEqual({
+      kind: "up_to_date"
+    });
+    expect(readFileSync(join(local, "a.md"), "utf8")).toBe("one\n");
+  });
+
+  it("after a fetch: fast-forwards", async () => {
+    const { local, other } = fixture();
+    commit(other, "a.md", "two\n", true);
+    const runner = new GitRunner(local);
+    expect((await runner.run(fetchArgs())).ok).toBe(true);
+
+    expect(await executeFastForward((args) => runner.run(args))).toEqual({
+      kind: "pulled"
+    });
+    expect(readFileSync(join(local, "a.md"), "utf8")).toBe("two\n");
   });
 });
