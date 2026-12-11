@@ -1,24 +1,22 @@
 import type { ChangeArea, FileChange } from "./status";
 
 /**
- * One node of the hierarchical file tree
- * (CR-2026-09-09-git-hierarchical-file-tree): a directory, its files,
- * and its child directories. Generic over the row type because every
- * rail shows the same tree (the previous CR's DP5): the working-tree
- * zones carry FileChange, a commit's read-only file list carries
- * CommitFile, and the tree needs only the path.
+ * One node of the hierarchical file tree: a directory, its files, and its
+ * child directories. Generic over the row type because every rail shows
+ * the same tree: the working-tree zones carry FileChange, a commit's
+ * read-only file list carries CommitFile, and the tree needs only the
+ * path.
  *
- * A node may stand for a RUN of single-child directories compressed
- * into one row (DP3, `a/b/c`). `path` is then the run's DEEPEST
- * directory — the only one holding content, and so the one a button or
- * a path set acts on — while `label` carries the whole run and `dirs`
- * lists every directory the row stands for, first to deepest. A row
- * has NO identity of its own: open/closed state lives on the
- * directories in `dirs` (folderOpenStates), because a run's shape —
- * where it starts, where it ends, how long it is — changes on any
- * ordinary live refresh, and state keyed on any feature of the shape
- * is silently lost or misapplied when it does (review rounds 1 and 2,
- * finding 1).
+ * A node may stand for a RUN of single-child directories compressed into
+ * one row (`a/b/c`). `path` is then the run's DEEPEST directory — the
+ * only one holding content, and so the one a button or a path set acts on
+ * — while `label` carries the whole run and `dirs` lists every directory
+ * the row stands for, first to deepest. A row has NO identity of its own:
+ * open/closed state lives on the directories in `dirs`
+ * (folderOpenStates), because a run's shape — where it starts, where it
+ * ends, how long it is — changes on any ordinary live refresh, and state
+ * keyed on any feature of the shape is silently lost or misapplied when
+ * it does.
  */
 export interface TreeNode<T extends { path: string } = FileChange> {
   /** Repo-relative directory path of the deepest segment; "" = root. */
@@ -72,30 +70,28 @@ interface Trie<T extends { path: string }> {
 }
 
 /**
- * Build the tree for one file list
- * (CR-2026-09-09-git-hierarchical-file-tree): every path segment is a
- * node, files hang off their directory node, root-level files hang off
- * the returned ROOT node itself — never off a phantom "" folder. Child
- * folders sort by label and files by basename, so painted order is a
- * property of the tree, not of git's record order. Renames sit under
- * the NEW path's folder, as the flat grouping always put them.
+ * Build the tree for one file list: every path segment is a node, files
+ * hang off their directory node, root-level files hang off the returned
+ * ROOT node itself — never off a phantom "" folder. Child folders sort by
+ * label and files by basename, so painted order is a property of the
+ * tree, not of git's record order. Renames sit under the NEW path's
+ * folder, as the flat grouping always put them.
  *
- * Single-child runs compress (DP3 answer A): a directory whose only
- * content is one child directory merges into that child's row, and
- * the run ends at the first BRANCH — two children of any kind, files,
- * folders, or one of each. The root never joins a run, so a repository
- * whose every change sits under one top-level folder must still show
- * that folder as a top-level row rather than absorb it.
+ * Single-child runs compress: a directory whose only content is one child
+ * directory merges into that child's row, and the run ends at the first
+ * BRANCH — two children of any kind, files, folders, or one of each. The
+ * root never joins a run, so a repository whose every change sits under
+ * one top-level folder must still show that folder as a top-level row
+ * rather than absorb it.
  *
- * THE TREE'S SHAPE IS UNCHANGED by
- * CR-2026-09-16-git-pane-sweep-and-staged-reset. That CR made the "/"
- * row unconditional (B1) and its path set recursive (B2), but both are
+ * THE TREE'S SHAPE IS UNCHANGED by the "/" row's behaviour. That row is
+ * painted unconditionally and its path set is recursive, but both are
  * decisions `paintedRows` and `subtreePathSets` make ABOUT this tree, not
  * changes to it — `buildTree` still hangs root-level files off the
- * returned root node and still keeps the root out of every run. The
- * older phrasing here, that the root "has no row of its own beyond its
- * files", described `paintedRows`' old emit rule rather than this
- * function, and is no longer true of either.
+ * returned root node and still keeps the root out of every run. The older
+ * phrasing here, that the root "has no row of its own beyond its files",
+ * described `paintedRows`' old emit rule rather than this function, and
+ * is no longer true of either.
  */
 export function buildTree<T extends { path: string }>(
   items: T[]
@@ -155,16 +151,15 @@ function freezeNode<T extends { path: string }>(
 /**
  * The repo-relative path of the vault's config folder (`.obsidian/`
  * unless the user renamed it — `Vault#configDir`), the one directory
- * DP2 closes by default. It is only a top-level name when the repo IS
- * the vault; with the repo root ABOVE the vault (a vault inside a
- * monorepo) it is `<vault-rel>/<configDir>`, and matching the bare name
- * against top-level rows would silently never fire — the churn this
- * CR exists to hide would paint fully expanded (review round 2 finding
- * 3). With the repo INSIDE the vault the config folder lies outside
- * the repo entirely: null, and the rule is inert, which is the same
- * degradation floor CR-2026-07-28's D3 recorded — nothing to hide,
- * nothing wrongly hidden. Same root normalization and same
- * sibling-prefix guard as vaultRelativePath.
+ * closed by default. It is only a top-level name when the repo IS the
+ * vault; with the repo root ABOVE the vault (a vault inside a monorepo)
+ * it is `<vault-rel>/<configDir>`, and matching the bare name against
+ * top-level rows would silently never fire — the churn the default-closed
+ * rule exists to hide would paint fully expanded. With the repo INSIDE
+ * the vault the config folder lies outside the repo entirely: null, and
+ * the rule is inert, which is the plain degradation floor for a path
+ * outside the vault — nothing to hide, nothing wrongly hidden. Same root
+ * normalization and same sibling-prefix guard as vaultRelativePath.
  */
 export function configDirRepoPath(
   vaultBase: string | null,
@@ -184,15 +179,14 @@ export function configDirRepoPath(
 /**
  * The user's explicit folder toggles for ONE tree, keyed by the
  * repo-relative DIRECTORY path whose contents the toggle governed
- * (review round 2 finding 1 — never by anything about the row).
- * Per-view, never persisted (DP2).
+ * (never by anything about the row). Per-view, never persisted.
  */
 export type FolderOverrides = Map<string, boolean>;
 
 /**
  * Open/closed state of every folder row in a tree, derived from
- * per-DIRECTORY overrides so that compression (DP3) is purely a
- * rendering and never a state boundary (review round 2 finding 1).
+ * per-DIRECTORY overrides so that compression is purely a rendering
+ * and never a state boundary.
  *
  * THE MODEL. Think of the tree UNCOMPRESSED — one row per directory.
  * Every present directory D has an effective state:
@@ -321,23 +315,22 @@ export type TreeRow<T extends { path: string } = FileChange> =
 /**
  * The rows a tree paints, in painted order, with COLLAPSED subtrees
  * omitted entirely — this one traversal feeds both the renderer and the
- * DP11 keyboard walk, so a closed folder's children are neither painted
+ * keyboard walk, so a closed folder's children are neither painted
  * nor stepped into invisibly. Order: the root's own files first under a
  * "/" header (root first, as the flat grouping always was), then each
  * folder: its header, then, when open, its child folders before its
  * files, each one level deeper.
  *
- * THE "/" ROW IS PAINTED WHENEVER THE TREE HAS ANY CONTENT AT ALL —
- * files directly at the root, or folders beneath it, or both
- * (CR-2026-09-16-git-pane-sweep-and-staged-reset, B1). It used to be
- * gated on `root.files.length > 0` alone, so the row appeared only when
- * a root-level file happened to be dirty: its presence tracked an
+ * THE "/" ROW IS PAINTED WHENEVER THE TREE HAS ANY CONTENT AT ALL — files
+ * directly at the root, or folders beneath it, or both. It used to be
+ * gated on `root.files.length > 0` alone, so the row appeared only when a
+ * root-level file happened to be dirty: its presence tracked an
  * irrelevant fact about WHERE the changes sat, and the zone-wide sweep
  * button it carries vanished along with it. A `/` row with no direct
  * files still paints its children and its button still submits the whole
- * zone, so it behaves like any other folder row holding only subfolders
- * — nothing new is invented, the row simply appears in a case where it
- * previously did not (DP4).
+ * zone, so it behaves like any other folder row holding only subfolders —
+ * nothing new is invented, the row simply appears in a case where it
+ * previously did not.
  *
  * An EMPTY tree still paints nothing: a zone with no changes has no
  * rows, and `/` is not an exception to that.
@@ -346,21 +339,22 @@ export type TreeRow<T extends { path: string } = FileChange> =
  * FILES ONLY — deliberately unchanged. Collapsing it does not hide the
  * top-level folders, because they are painted as its siblings by the
  * separate walk below (`depth: 0`, matching its own), not as its
- * children. B1 makes one new case reachable — a `/` row with no direct
- * files, whose collapse therefore hides nothing — and that is the
- * accepted cost of not re-parenting the tree. The alternative,
- * collapsing the whole zone from `/`, is a behaviour nobody asked for
- * and would hide the very rows its own sweep button previews. Anyone
- * changing this must change `navRowsOf`'s parent links and the renderer's
- * indentation together; see previewTargets for why those are coupled.
+ * children. Painting `/` unconditionally makes one new case reachable — a
+ * `/` row with no direct files, whose collapse therefore hides nothing —
+ * and that is the accepted cost of not re-parenting the tree. The
+ * alternative, collapsing the whole zone from `/`, is a behaviour nobody
+ * asked for and would hide the very rows its own sweep button previews.
+ * Anyone changing this must change `navRowsOf`'s parent links and the
+ * renderer's indentation together; see previewTargets for why those are
+ * coupled.
  *
- * DEPTHS ARE UNCHANGED by that CR. The root row stays at depth 0 and
- * top-level folders stay at depth 0 beside it, because depth is what the
- * renderer indents by (`--dgit-depth`, 14px a level) AND what
- * `navRowsOf` derives parent links from — re-depthing to make the root a
- * true ancestor would shift every folder's indentation right and make
- * Left on a top-level folder land on `/`, neither of which this CR asked
- * for. `previewTargets` special-cases the root instead; see there.
+ * DEPTHS ARE UNCHANGED by the unconditional `/` row. The root row stays
+ * at depth 0 and top-level folders stay at depth 0 beside it, because
+ * depth is what the renderer indents by (`--dgit-depth`, 14px a level)
+ * AND what `navRowsOf` derives parent links from — re-depthing to make
+ * the root a true ancestor would shift every folder's indentation right
+ * and make Left on a top-level folder land on `/`, neither of which is
+ * wanted. `previewTargets` special-cases the root instead; see there.
  */
 export function paintedRows<T extends { path: string }>(
   root: TreeNode<T>,
@@ -388,44 +382,43 @@ export function paintedRows<T extends { path: string }>(
 }
 
 /**
- * Which painted rows each folder row's stage/unstage preview tints
- * (DP4), by row index: the folder row ITSELF plus every row painted
- * beneath it. One pass with an ancestor stack over the already-flat
- * painted rows — every row deeper than an open folder row is its
- * descendant. The folder's own row is always a target: a COLLAPSED
- * folder paints no descendants yet its click submits the whole hidden
- * subtree, and `.obsidian/` starts exactly that way, so the row must
- * stand in as the visible representative of what the click touches
- * (review round 1 finding 2). Only folder rows have entries.
+ * Which painted rows each folder row's stage/unstage preview tints, by
+ * row index: the folder row ITSELF plus every row painted beneath it. One
+ * pass with an ancestor stack over the already-flat painted rows — every
+ * row deeper than an open folder row is its descendant. The folder's own
+ * row is always a target: a COLLAPSED folder paints no descendants yet
+ * its click submits the whole hidden subtree, and `.obsidian/` starts
+ * exactly that way, so the row must stand in as the visible
+ * representative of what the click touches. Only folder rows have
+ * entries.
  *
  * THE "/" ROW IS THE ONE EXCEPTION, and it is a special case here rather
- * than a depth change (CR-2026-09-16-git-pane-sweep-and-staged-reset,
- * B3). `/`'s button submits the WHOLE ZONE recursively
+ * than a depth change. `/`'s button submits the WHOLE ZONE recursively
  * (subtreePathSets), but the root row is painted at depth 0 as a SIBLING
  * of the top-level folders, not their parent — so the ancestor stack
- * popped it at the first top-level folder and its preview tinted only
- * `/` and its own direct files. Measured on
- * `[a.md, docs/b.md, docs/deep/c.md]`, 2026-09-16: `get(0)` was
- * `[0, 1]` out of 6 painted rows.
+ * popped it at the first top-level folder and its preview tinted only `/`
+ * and its own direct files. Measured on
+ * `[a.md, docs/b.md, docs/deep/c.md]`, 2026-09-16: `get(0)` was `[0, 1]`
+ * out of 6 painted rows.
  *
- * WHY THIS IS NOT OPTIONAL. Before B2 the tint was truthful by accident
- * — a non-recursive button highlighting a non-recursive set. Making the
- * button recursive without this makes the preview LIE: it would stage
- * everything while highlighting a fraction, which is strictly worse than
- * the bug B2 fixed. DP3 answered "no confirmation on stage/unstage"
- * precisely because the preview IS the confirmation, so the preview and
- * the submitted set must describe the same files or that answer is
- * unfounded.
+ * WHY THIS IS NOT OPTIONAL. Before `/`'s button became recursive the tint
+ * was truthful by accident — a non-recursive button highlighting a
+ * non-recursive set. Making the button recursive without this makes the
+ * preview LIE: it would stage everything while highlighting a fraction,
+ * which is strictly worse than the bug the recursive button fixed.
+ * Stage/unstage deliberately has no confirmation precisely because the
+ * preview IS the confirmation, so the preview and the submitted set must
+ * describe the same files or that choice is unfounded.
  *
  * WHY NOT RE-DEPTH THE TREE. Painting top-level folders at depth 1 would
  * make the root a true ancestor and need no special case, but `depth` is
- * consumed twice more: the renderer indents by it (`--dgit-depth`, 14px
- * a level in `styles/git.css`), so every folder in the pane would shift
- * right; and `navRowsOf` builds keyboard parent links from it, so Left
- * on a top-level folder would start moving to `/` instead of being the
- * documented no-op. Neither is in this CR's scope, and the constraint
- * was explicit that no row's painted indentation may move. Special-casing
- * one row here changes exactly the one thing that is wrong.
+ * consumed twice more: the renderer indents by it (`--dgit-depth`, 14px a
+ * level in `styles/git.css`), so every folder in the pane would shift
+ * right; and `navRowsOf` builds keyboard parent links from it, so Left on
+ * a top-level folder would start moving to `/` instead of being the
+ * documented no-op. Neither is wanted, and the constraint is explicit
+ * that no row's painted indentation may move. Special-casing one row here
+ * changes exactly the one thing that is wrong.
  *
  * The root row is identified structurally — a folder row whose node is
  * the tree root (`dirs` is exactly `[""]`; `buildTree` never lets the
@@ -483,36 +476,34 @@ export function firstPaintedFile<T extends { path: string }>(
 }
 
 /**
- * The pathspec a folder-row stage/unstage button submits
- * (CR-2026-09-09-git-hierarchical-file-tree, DP1 answer A): the given
+ * The pathspec a folder-row stage/unstage button submits: the given
  * zone's files in that folder AND every folder beneath it — the whole
  * subtree the row visually contains. The caller passes ONE zone's list,
  * so a subtree spanning several zones submits only the clicked zone's
- * files; the previous CR's DP8 zone rule survives, only its "exactly
+ * files; the earlier one-zone-per-button rule survives, only its "exactly
  * that folder" scope is loosened. A compressed row passes its DEEPEST
- * directory, whose subtree IS the run's whole subtree (DP3).
+ * directory, whose subtree IS the run's whole subtree.
  *
- * THE REPO-ROOT ROW ("") IS NOT AN EXCEPTION — not since
- * CR-2026-09-16-git-pane-sweep-and-staged-reset (B2). It used to submit
+ * THE REPO-ROOT ROW ("") IS NOT AN EXCEPTION. It used to submit
  * ROOT-LEVEL files only, on the reasoning that its row sits as a sibling
  * of the top-level folders rather than their parent, so the files
- * "visually under it" were exactly the root-level ones. That was the
- * previous CR's deliberate choice and the owner reported it as a bug:
- * `/` is labelled "Stage all files at the repository root" and staging
- * three of twenty changes is worse than offering nothing, because the
- * count drops and the sweep looks done. It now means what every other
- * folder row means — everything beneath me, within my zone.
+ * "visually under it" were exactly the root-level ones. That was a
+ * deliberate choice, and it was reported as a bug: `/` is labelled "Stage
+ * all files at the repository root" and staging three of twenty changes
+ * is worse than offering nothing, because the count drops and the sweep
+ * looks done. It now means what every other folder row means — everything
+ * beneath me, within my zone.
  *
  * Sweeping the whole ZONE is still the boundary that matters and it is
  * unchanged: the caller passes one zone's list, so `/` can never reach
  * another zone's files.
  *
  * RENAMES contribute BOTH sides, the same discipline as unstageArgs:
- * naming only the new path leaves the old path's staged deletion
- * behind. A COPY's origPath must NOT ride along, though it uses the same
- * field: it names the still-existing copy SOURCE, not a half of this
- * change, and adding it would stage/unstage the source's own independent
- * changes from another folder's button (review round 1 finding 3).
+ * naming only the new path leaves the old path's staged deletion behind.
+ * A COPY's origPath must NOT ride along, though it uses the same field:
+ * it names the still-existing copy SOURCE, not a half of this change, and
+ * adding it would stage/unstage the source's own independent changes from
+ * another folder's button.
  *
  * NOT CALLED BY THE VIEW, and deliberately kept: the renderer derives
  * every folder's set from `subtreePathSets` in one pass per zone, and
@@ -520,7 +511,7 @@ export function firstPaintedFile<T extends { path: string }>(
  * assert the two agree on every node of generated trees, which only
  * means something while this stays an independent second implementation.
  * So neither delete it as unused nor re-wire it into the render path
- * (that was the O(folders x files) render round 1 finding 3 removed).
+ * (that was the O(folders x files) render `subtreePathSets` replaced).
  */
 export function zoneFolderPaths(
   zoneFiles: FileChange[],
@@ -528,7 +519,7 @@ export function zoneFolderPaths(
 ): string[] {
   const paths: string[] = [];
   for (const change of zoneFiles) {
-    // The root matches EVERYTHING in the zone (B2): every repo-relative
+    // The root matches EVERYTHING in the zone: every repo-relative
     // path is under "". Every other folder matches its own prefix.
     const inScope =
       folder === "" || change.path.startsWith(`${folder}/`);
@@ -548,36 +539,34 @@ function pushPathspec(paths: string[], change: FileChange): void {
 }
 
 /**
- * Every folder row's DP1 path set for one zone, derived from the zone's
- * tree in ONE post-order pass and keyed by the node's deepest `path` —
- * the same sets zoneFolderPaths yields per folder, without the per-row
- * scan of the whole zone that made a render O(folders × files) (review
- * round 1 finding 3: a default-expanded 5,000-file tree was 25 million
- * path tests before painting). A node's set is its own files followed
- * by its child folders' sets, in tree order. Compressed runs need no
- * special case: the node IS the run's deepest directory.
+ * Every folder row's subtree path set for one zone, derived from the
+ * zone's tree in ONE post-order pass and keyed by the node's deepest
+ * `path` — the same sets zoneFolderPaths yields per folder, without the
+ * per-row scan of the whole zone that made a render O(folders × files) (a
+ * default-expanded 5,000-file tree was 25 million path tests before
+ * painting). A node's set is its own files followed by its child folders'
+ * sets, in tree order. Compressed runs need no special case: the node IS
+ * the run's deepest directory.
  *
- * THE ROOT IS RECURSIVE LIKE EVERY OTHER FOLDER
- * (CR-2026-09-16-git-pane-sweep-and-staged-reset, B2). It used to be
- * excluded by an `if (node.path !== "")` guard — a condition true for
- * every node EXCEPT the root — so `/`'s button submitted root-level
- * files only while every other folder row was recursive. Measured on
+ * THE ROOT IS RECURSIVE LIKE EVERY OTHER FOLDER. It used to be excluded
+ * by an `if (node.path !== "")` guard — a condition true for every node
+ * EXCEPT the root — so `/`'s button submitted root-level files only while
+ * every other folder row was recursive. Measured on
  * `[a.md, docs/b.md, docs/deep/c.md]`, 2026-09-16: `get("")` was
  * `["a.md"]` while `get("docs")` was the full
  * `["docs/b.md", "docs/deep/c.md"]`. A control reading "Stage all files
  * at the repository root" that staged three of twenty changes was worse
- * than a missing one: the user saw the count drop and reasonably
- * believed the sweep worked.
+ * than a missing one: the user saw the count drop and reasonably believed
+ * the sweep worked.
  *
  * ZONE SCOPE IS UNCHANGED and is what keeps this safe: the caller passes
- * ONE zone's tree (the hierarchical-tree CR's DP1 rule), so `/`'s set is
- * that zone's every file and never another zone's.
+ * ONE zone's tree, so `/`'s set is that zone's every file and never
+ * another zone's.
  *
  * `previewTargets` special-cases the root to match, and the two MUST
- * agree — the preview is the only confirmation a stage/unstage gets
- * (DP3). `tests/git/groups.test.ts` asserts that agreement directly
- * rather than checking each in isolation, which would not catch them
- * drifting apart.
+ * agree — the preview is the only confirmation a stage/unstage gets.
+ * `tests/groups.test.ts` asserts that agreement directly rather than
+ * checking each in isolation, which would not catch them drifting apart.
  *
  * `zoneFolderPaths` — the tests' independent differential oracle — moves
  * with it, so the two still agree on EVERY node including the root.
@@ -609,17 +598,17 @@ export function normalizeRoot(path: string): string {
 
 /**
  * Map a repo-relative row path to a vault-relative one, or null when the
- * row lies outside the vault (CR-2026-07-28-git-row-open-delete-icons,
- * D3's degradation floor). Pure string work over the two roots; every
- * boundary check appends "/" so a sibling prefix (/vault-other vs
- * /vault) can never false-match. Row paths pass through untouched — git
- * already emits them /-separated, and characters like spaces, #, [ are
- * legal in both worlds.
+ * row lies outside the vault. Pure string work over the two roots; every
+ * boundary check appends "/" so a sibling prefix (/vault-other vs /vault)
+ * can never false-match. Row paths pass through untouched — git already
+ * emits them /-separated, and characters like spaces, #, [ are legal in
+ * both worlds.
  *
  * THREE LAYOUTS, because all three are reachable and none is exotic:
  *
- * - **repo === vault** — the ordinary install, and what D3 meant by
- *   "the repo is always the vault". Row paths already are vault paths.
+ * - **repo === vault** — the ordinary install, and the one the plugin
+ *   first assumed ("the repo is always the vault"). Row paths already
+ *   are vault paths.
  * - **repo INSIDE the vault** — a sub-repo checked out under the vault
  *   folder. A row is `<repo-subdir>/<row>` from the vault's root.
  * - **vault INSIDE a larger repo** — a vault living in a monorepo, which
@@ -629,14 +618,14 @@ export function normalizeRoot(path: string): string {
  *   rest genuinely lie outside and stay null.
  *
  * THIS IS THE EXACT INVERSE OF `repoRelativePath` (review.ts), AND THE
- * TWO MUST STAY SYMMETRIC. Until CR-2026-09-14-git-ops-outside-vault
- * this function was missing the third branch while its inverse had it,
- * and the asymmetry WAS the bug: `indexedEntryAt()` uses this as the
- * indexed/unindexed mechanism switch, so in a vault nested inside a
- * larger repo every indexed note was classified unindexed — Open left
- * Obsidian for the system handler and Remove bypassed the vault trash
- * policy for files Obsidian does index. Adding a layout to either
- * function without the other re-creates that class of bug.
+ * TWO MUST STAY SYMMETRIC. This function was once missing the third
+ * branch while its inverse had it, and the asymmetry WAS the bug:
+ * `indexedEntryAt()` uses this as the indexed/unindexed mechanism switch,
+ * so in a vault nested inside a larger repo every indexed note was
+ * classified unindexed — Open left Obsidian for the system handler and
+ * Remove bypassed the vault trash policy for files Obsidian does index.
+ * Adding a layout to either function without the other re-creates that
+ * class of bug.
  */
 export function vaultRelativePath(
   vaultBase: string | null,
@@ -666,9 +655,9 @@ export function vaultRelativePath(
 }
 
 /**
- * Clamp bounds for a draggable rail width. Per-rail, not global
- * (CR-2026-08-25-git-history-inline-files, DP7): the commit list and the
- * detail rail persist independently and carry their own ranges.
+ * Clamp bounds for a draggable rail width. Per-rail, not global: the
+ * commit list and the detail rail persist independently and carry their
+ * own ranges.
  */
 export interface WidthBounds {
   min: number;
@@ -687,7 +676,7 @@ export const SIDEBAR_WIDTH_BOUNDS: WidthBounds = {
   default: 260
 };
 
-/** The detail rail (new in this CR); a fresh key, its own range. */
+/** The detail rail — newer, so a fresh key and its own range. */
 export const DETAIL_WIDTH_BOUNDS: WidthBounds = {
   min: 200,
   max: 700,
@@ -703,8 +692,7 @@ export function clampWidth(width: number, bounds: WidthBounds): number {
  * Parse a persisted width. Absent key and empty string must yield the
  * DEFAULT, not the minimum: `Number(null)` is 0, which clamps to the
  * min-width floor — so every fresh install would open at the narrowest
- * legal width, the exact unreadability this feature exists to fix
- * (review R5 finding 19).
+ * legal width, the exact unreadability this feature exists to fix.
  */
 export function parseWidth(raw: string | null, bounds: WidthBounds): number {
   if (raw === null || raw.trim() === "") return bounds.default;
@@ -712,11 +700,10 @@ export function parseWidth(raw: string | null, bounds: WidthBounds): number {
 }
 
 /**
- * Parse the persisted commit-list collapse state
- * (CR-2026-08-25-git-history-inline-files, DP9). An absent key is
- * COLLAPSED — DP6's "collapsed by default" is the value a fresh install
- * parses to — and only the exact stored "1" opens the list, so garbage
- * degrades to the default rather than to a surprise-open rail.
+ * Parse the persisted commit-list collapse state. An absent key is
+ * COLLAPSED — "collapsed by default" is the value a fresh install parses
+ * to — and only the exact stored "1" opens the list, so garbage degrades
+ * to the default rather than to a surprise-open rail.
  */
 export function parseListOpen(raw: string | null): boolean {
   return raw === "1";
@@ -733,13 +720,12 @@ export function sameRow(a: RowRef | null, b: RowRef | null): boolean {
 }
 
 /**
- * The keyboard cursor's identity in the uncommitted detail rail
- * (CR-2026-09-09-git-hierarchical-file-tree, DP5): a file row, keyed
- * like the diff selection (area + path) so that a cursor on a file IS
- * that file's selection; or a folder row, keyed by its tree and its
- * deepest directory. Ephemeral — it names the row the user is on RIGHT
- * NOW and is re-validated against the painted rows every render — so,
- * unlike folder open/closed state, keying it by the row's current
+ * The keyboard cursor's identity in the uncommitted detail rail: a file
+ * row, keyed like the diff selection (area + path) so that a cursor on a
+ * file IS that file's selection; or a folder row, keyed by its tree and
+ * its deepest directory. Ephemeral — it names the row the user is on
+ * RIGHT NOW and is re-validated against the painted rows every render —
+ * so, unlike folder open/closed state, keying it by the row's current
  * deepest path is fine: a reshape that removes the row simply drops the
  * cursor, and the next arrow press starts from an end.
  */
@@ -751,15 +737,15 @@ export type NavCursor =
  * The three working-tree zones the keyboard walk crosses, in painted
  * order. A closed union rather than `string` so a zone added or renamed
  * at the navRowsOf call site is a compile error, not a silently
- * mis-keyed override map (review round 4 finding 4).
+ * mis-keyed override map.
  */
 export type NavZone = "staged" | "unstaged" | "conflicted";
 
 /**
- * One painted row of the uncommitted rail as the keyboard walks it
- * (DP5): folders AND files, in painted order, with the index of the
- * row's parent folder row (-1 at the top level) so Left/Right can step
- * out to the parent and in to the first child.
+ * One painted row of the uncommitted rail as the keyboard walks it:
+ * folders AND files, in painted order, with the index of the row's parent
+ * folder row (-1 at the top level) so Left/Right can step out to the
+ * parent and in to the first child.
  */
 export type NavRow =
   | {
@@ -781,16 +767,16 @@ export type NavRow =
     };
 
 /**
- * The rows the keyboard walks, in the exact visual order the
- * uncommitted detail rail paints — staged, then unstaged, then
- * conflicted, each a tree, folder rows included (DP5) and collapsed
- * subtrees absent because they painted nothing. Built from the SAME
- * painted rows renderZone consumes (paintedRows, one call per zone, made
- * by renderStatusDetail) rather than from a second traversal that could
- * drift. Parent links come from the depth stack: a row's parent is the
- * nearest earlier folder row of its zone at a smaller depth — for a
- * root-level file that is the "/" row; a top-level folder has none, and
- * the "/" row is its sibling, not its parent.
+ * The rows the keyboard walks, in the exact visual order the uncommitted
+ * detail rail paints — staged, then unstaged, then conflicted, each a
+ * tree, folder rows included and collapsed subtrees absent because they
+ * painted nothing. Built from the SAME painted rows renderZone consumes
+ * (paintedRows, one call per zone, made by renderStatusDetail) rather
+ * than from a second traversal that could drift. Parent links come from
+ * the depth stack: a row's parent is the nearest earlier folder row of
+ * its zone at a smaller depth — for a root-level file that is the "/"
+ * row; a top-level folder has none, and the "/" row is its sibling, not
+ * its parent.
  */
 export function navRowsOf(
   zones: { zone: NavZone; rows: TreeRow<FileChange>[] }[]
@@ -863,16 +849,16 @@ export type NavStep =
   | { kind: "expand"; row: NavRow & { kind: "folder" } };
 
 /**
- * The conventional file-tree keyboard walk (DP5) over the painted rows:
+ * The conventional file-tree keyboard walk over the painted rows:
  *
  * - Up/Down step one painted row, folders and files alike, CLAMPING at
  *   the ends rather than wrapping; Home/End go to the first/last row.
  *   With no cursor yet, Down/Home land on the first row and Up/End on
- *   the last — the pre-DP5 first-press behavior — while Left/Right are
- *   no-ops: they are motions RELATIVE to a row, and with none there is
- *   nothing to step out of or into; landing them on a row would select
- *   a file, and load its diff, from a keypress that asked for neither
- *   (review round 4 finding 3).
+ *   the last — the first-press behavior from before folder rows were
+ *   walkable — while Left/Right are no-ops: they are motions RELATIVE to
+ *   a row, and with none there is nothing to step out of or into; landing
+ *   them on a row would select a file, and load its diff, from a keypress
+ *   that asked for neither.
  * - Left on an EXPANDED folder collapses it; on a collapsed folder or a
  *   file it moves to the parent folder row, and is a no-op at the top
  *   level — the "/" row is a sibling of the top-level folders, so Left
@@ -881,17 +867,17 @@ export type NavStep =
  *   moves to the first child, which is the next painted row WHEN that
  *   row is actually its child; on a file it is a no-op.
  *
- *   That qualifier is not defensive padding
- *   (CR-2026-09-16-git-pane-sweep-and-staged-reset, B1). Until B1 an
- *   open folder always painted at least one child, because the only node
- *   that could be childless — the root — was painted only when it had
- *   direct files. `/` is now painted whenever the zone has ANY content,
- *   so an open `/` in a zone whose changes all sit in subfolders paints
- *   no child of its own: its next row is a top-level FOLDER, which
- *   `paintedRows` deliberately keeps as its sibling at the same depth.
- *   Stepping onto it would move the cursor on a Right that had nothing
- *   to step into. The generated DP5 property test caught this the moment
- *   B1 landed.
+ *   That qualifier is not defensive padding. Until the `/` row became
+ *   unconditional, an open folder always painted at least one child,
+ *   because the only node that could be childless — the root — was
+ *   painted only when it had direct files. `/` is now painted whenever
+ *   the zone has ANY content, so an open `/` in a zone whose changes all
+ *   sit in subfolders paints no child of its own: its next row is a
+ *   top-level FOLDER, which `paintedRows` deliberately keeps as its
+ *   sibling at the same depth. Stepping onto it would move the cursor on
+ *   a Right that had nothing to step into. The generated keyboard-walk
+ *   property test caught this the moment the unconditional `/` row
+ *   landed.
  *
  * Returns null when nothing changes, so the caller can skip a render. A
  * cursor no longer in the rows counts as no cursor.
@@ -934,18 +920,18 @@ export function stepNav(
       if (!current.open) return { kind: "expand", row: current };
       const next = rows[idx + 1];
       // An open `/` with no direct files paints a SIBLING next, not a
-      // child (B1) — `parent` is the one fact that distinguishes them.
+      // child — `parent` is the one fact that distinguishes them.
       return next !== undefined && next.parent === idx ? moveTo(idx + 1) : null;
     }
   }
 }
 
 /**
- * The cursor a render keeps (DP5): the current one if this render paints
- * its row; else the selected file's row if THAT is painted (its file
- * left, its folder got collapsed from above, a run reshaped); else none,
- * so the next arrow press starts from an end. Never returns a cursor
- * that is not in `rows`.
+ * The cursor a render keeps: the current one if this render paints its
+ * row; else the selected file's row if THAT is painted (its file left,
+ * its folder got collapsed from above, a run reshaped); else none, so the
+ * next arrow press starts from an end. Never returns a cursor that is not
+ * in `rows`.
  */
 export function revalidateCursor(
   rows: NavRow[],
@@ -975,7 +961,7 @@ export function revalidateCursor(
 export interface DetailKey {
   key: string;
   shift: boolean;
-  /** Meta, Ctrl or Alt — chords the OS/Obsidian own (review R7). */
+  /** Meta, Ctrl or Alt — chords the OS/Obsidian own. */
   modifier: boolean;
   target: "rail" | "control" | "commit-bar";
 }
@@ -985,7 +971,7 @@ export interface DetailKey {
  * bubble untouched; every other kind consumes it. "select" is a FILE
  * row — the one kind that may load a diff; "cursor" is a folder row —
  * the cursor moves and nothing else; "toggle" folds a folder; "menu"
- * opens the selected file's context menu (D6).
+ * opens the selected file's context menu.
  */
 export type DetailKeyAction =
   | { kind: "ignore" }
@@ -1005,10 +991,9 @@ const NAV_KEYS: Record<string, NavMove> = {
 };
 
 /**
- * The detail rail's keyboard controller (DP11 of the previous CR, DP5 of
- * this one), pure so its routing is testable apart from the DOM (review
- * round 4): the view turns a KeyboardEvent into a DetailKey and applies
- * the action. In order:
+ * The detail rail's keyboard controller, pure so its routing is testable
+ * apart from the DOM: the view turns a KeyboardEvent into a DetailKey and
+ * applies the action. In order:
  *
  * 1. No rows (a commit's detail, a clean tree): nothing is ours.
  * 2. Commit-bar keys are typing — Up/Down/Home/End are caret movement,
@@ -1016,14 +1001,14 @@ const NAV_KEYS: Record<string, NavMove> = {
  * 3. Menu key / Shift+F10 → the SELECTED FILE's menu (a folder has no
  *    menu, and the file the diff shows is the one a menu must act on).
  *    Before the modifier guard, since Shift+F10 carries Shift.
- * 4. Any modifier chord is left to the OS/Obsidian (review R7).
+ * 4. Any modifier chord is left to the OS/Obsidian.
  * 5. Enter/Space ACTIVATE the cursor's row when the RAIL itself has
  *    focus: a folder toggles, a file re-selects (the diff it already
  *    shows — activation on a file is idempotent, but the key must be
- *    consumed or Space page-scrolls the rail, review round 4 finding
- *    2). On an inner control the control's own Enter/Space already
- *    fire its click, so the rail stays out of it; with no cursor there
- *    is no row to activate and the key is not ours.
+ *    consumed or Space page-scrolls the rail). On an inner control the
+ *    control's own Enter/Space already fire its click, so the rail stays
+ *    out of it; with no cursor there is no row to activate and the key is
+ *    not ours.
  * 6. Arrows/Home/End go through stepNav: a move onto a file selects it,
  *    onto a folder places the cursor, a fold toggles; a null step (a
  *    clamped end, Left at the top level, Right on a file, Left/Right
@@ -1064,14 +1049,12 @@ export function detailKeyAction(
 export type UnifiedMove = "up" | "down" | "home" | "end";
 
 /**
- * Keyboard nav over the unified list
- * (CR-2026-08-25-git-history-inline-files): row 0 is the pinned
- * "Uncommitted file changes" row (selection `null`), rows 1..n the
- * commit shas, newest first. Movement CLAMPS at the ends rather than
- * wrapping, as the file lists always have. Row 0 always exists (DP4), so
- * this never returns "nothing selected" — and a selected sha no longer
- * in the list counts as row 0, the same uncommitted fallback DP4
- * prescribes for a vanished commit.
+ * Keyboard nav over the unified list: row 0 is the pinned "Uncommitted
+ * file changes" row (selection `null`), rows 1..n the commit shas, newest
+ * first. Movement CLAMPS at the ends rather than wrapping, as the file
+ * lists always have. Row 0 always exists, so this never returns "nothing
+ * selected" — and a selected sha no longer in the list counts as row 0,
+ * the same uncommitted fallback the view applies to a vanished commit.
  */
 export function stepUnifiedRow(
   shas: string[],
@@ -1079,7 +1062,7 @@ export function stepUnifiedRow(
   move: UnifiedMove
 ): string | null {
   // Index into the unified sequence: 0 = uncommitted, i+1 = shas[i].
-  // A missing sha's indexOf(-1) lands on 0 — the DP4 fallback.
+  // A missing sha's indexOf(-1) lands on 0 — the vanished-commit fallback.
   const idx = current === null ? 0 : Math.max(0, shas.indexOf(current) + 1);
   let next: number;
   switch (move) {

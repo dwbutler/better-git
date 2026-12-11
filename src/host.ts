@@ -7,10 +7,10 @@ import type { App } from "obsidian";
 export interface GitHost {
   readonly app: App;
   /**
-   * Take the pending commit-message prefill, clearing it
-   * (CR-2026-08-03-session-review-autocommit). The commit bar consumes
-   * it when it renders; `applyPrefill` (review.ts) decides whether the
-   * message actually lands in the box. Null when nothing is pending.
+   * Take the pending commit-message prefill, clearing it. The commit bar
+   * consumes it when it renders; `applyPrefill` (review.ts) decides
+   * whether the message actually lands in the box. Null when nothing is
+   * pending.
    */
   consumePendingCommitMessage(): string | null;
 }

@@ -1,22 +1,20 @@
 /**
  * Layout invariants of `styles/git.css` that nothing at runtime relates
- * and no unit test can render (CR-2026-09-11-git-pane-affordances,
- * review round 2 finding 1).
+ * and no unit test can render.
  *
  * The hidden open-note button on a file row is taken out of flow with
  * `position: absolute`. That only works if its ROW is its containing
  * block — `.dgit-row { position: relative }` — and the two declarations
  * live in different rules with nothing tying them together. Drop the
- * row's `position` and every hidden button lays out against the
- * document instead: it stops scrolling with its row, inflates the
- * document's scroll height, and a Tab onto a deep row's button scrolls
- * the whole window off-screen while the rail never moves. Round 2 of
- * this CR's code review measured exactly that; round 1 missed it.
+ * row's `position` and every hidden button lays out against the document
+ * instead: it stops scrolling with its row, inflates the document's
+ * scroll height, and a Tab onto a deep row's button scrolls the whole
+ * window off-screen while the rail never moves. That was measured in
+ * code review, after an earlier review had missed it.
  *
  * No CSS executes in this suite (`environment: "node"`), so this reads
- * the stylesheet as text and checks the RULE PAIRING, the same way
- * `tests/boundary/icon-buttons.test.ts` checks a class list rather than
- * a pixel. What it cannot see: whether the pairing actually produces
+ * the stylesheet as text and checks the RULE PAIRING rather than a
+ * pixel. What it cannot see: whether the pairing actually produces
  * the intended layout — that is `open-button-layout.test.ts`, which
  * measures it in a real browser where one is available.
  */
@@ -83,9 +81,9 @@ describe("git.css: the hidden open-note button and its containing block", () => 
   });
 
   it("keeps the button in the Tab order (no display:none, no visibility:hidden)", () => {
-    // The whole reason for opacity/pointer-events over display:none
-    // (plan deviation 4): focus is how the keyboard reaches the button,
-    // and either of these removes it from the focus order.
+    // The whole reason for opacity/pointer-events over display:none:
+    // focus is how the keyboard reaches the button, and either of these
+    // removes it from the focus order.
     const rest = decls(".dgit-open");
     expect(rest.get("display")).not.toBe("none");
     expect(rest.get("visibility")).not.toBe("hidden");
@@ -120,9 +118,9 @@ describe("git.css: the hidden open-note button and its containing block", () => 
   it("the view creates the button INSIDE the row the CSS positions it against", () => {
     // The registry above says `.dgit-row` contains `.dgit-open`; this
     // checks the DOM the view builds agrees. The button has ONE creation
-    // site, renderOpenButton, which creates it on the `row` it is handed;
-    // both callers — renderRow (DP2) and renderCommitFileRow (DP6) — hand
-    // it the element they made with a "dgit-row" class.
+    // site, renderOpenButton, which creates it on the `row` it is
+    // handed; both callers — renderRow and renderCommitFileRow — hand it
+    // the element they made with a "dgit-row" class.
     const created = VIEW.match(
       /(\w+)\.createEl\(\s*"button"\s*,\s*\{\s*cls:\s*"[^"]*\bdgit-open\b/g
     );
@@ -146,7 +144,7 @@ describe("git.css: the hidden open-note button and its containing block", () => 
   });
 });
 
-describe("git.css: word-level highlighting (CR-2026-10-14-git-word-diff)", () => {
+describe("git.css: word-level highlighting", () => {
   it("tints a changed word ~3× stronger than its line, in the line's color", () => {
     // The view emits `dgit-word--${line.kind}`, so a word inherits its
     // line's meaning; these are the two kinds that can carry segments.

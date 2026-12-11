@@ -1,5 +1,5 @@
 /**
- * Commit-message prefill glue (CR-2026-08-03-session-review-autocommit):
+ * Commit-message prefill glue:
  * the pending message on the plugin instance, its immediate application
  * into an already-rendered commit bar, and the consume-clears contract.
  * Instances are built via Object.create — no Obsidian lifecycle — with

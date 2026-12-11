@@ -2,7 +2,7 @@ import { App, Modal } from "obsidian";
 import type { ConfirmCopy } from "./menu";
 
 /**
- * Confirmation for the two destructive row actions (D2/D2b): a modal
+ * Confirmation for the two destructive row actions: a modal
  * naming the file and the exact consequence, with CANCEL focused by
  * default — Enter destroys nothing. The copy comes in pre-built
  * (confirmCopy in menu.ts) from the FileChange captured when the menu

@@ -1,5 +1,5 @@
 /**
- * Word-level highlighting for a parsed diff (CR-2026-10-14-git-word-diff).
+ * Word-level highlighting for a parsed diff.
  *
  * `git diff` says WHICH lines changed; on prose that is a whole paragraph
  * per line, so a one-word edit (`Martha` → `Marta` in a 1,200-character

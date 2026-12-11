@@ -71,18 +71,17 @@ describe("rowMenuItems", () => {
   });
 
   it("offers RESET on a staged deletion, which restores the file", () => {
-    // CR-2026-09-16-git-pane-sweep-and-staged-reset, DP1. This cell used
-    // to be `[]`: `checkout --` matches no pathspec once the index has
-    // dropped the file, and restoring requires touching the index, which
-    // reset never otherwise does. The reasoning was right about the
-    // mechanism and wrong about the menu — the working path was
-    // Unstage → Reset and nothing in the UI said so. The view runs
-    // `restoreStagedDeletionArgs` for this one cell instead.
+    // This cell used to be `[]`: `checkout --` matches no pathspec once
+    // the index has dropped the file, and restoring requires touching
+    // the index, which reset never otherwise does. The reasoning was
+    // right about the mechanism and wrong about the menu — the working
+    // path was Unstage → Reset and nothing in the UI said so. The view
+    // runs `restoreStagedDeletionArgs` for this one cell instead.
     expect(actions(change("deleted", "staged"))).toEqual(["reset"]);
   });
 
   it("gives the staged deletion the SAME label as every other reset", () => {
-    // DP1: reset's user-facing meaning is unchanged — it has always meant
+    // Reset's user-facing meaning is unchanged — it has always meant
     // "restore this file to its committed state", and on BOTH deleted
     // rows that has always meant undelete. A different label here would
     // invent a vocabulary split that does not exist.
@@ -94,8 +93,8 @@ describe("rowMenuItems", () => {
   });
 
   it("offers the staged-deletion reset regardless of vault membership", () => {
-    // The CR-2026-09-14 rule applied to the new cell: availability is a
-    // function of kind and area alone, so an `.obsidian/**` staged
+    // The vault-independence rule applied to this cell: availability is
+    // a function of kind and area alone, so an `.obsidian/**` staged
     // deletion gets the same item an indexed note's does.
     const hidden: FileChange = {
       path: ".obsidian/plugins/x/data.json",
@@ -110,14 +109,13 @@ describe("rowMenuItems", () => {
   });
 
   it("does NOT consult vault membership — a row git reports is actionable", () => {
-    // CR-2026-09-14-git-ops-outside-vault replaced D3's degradation
-    // floor. The old rule dropped open/remove (and untracked reset)
-    // whenever the path did not map into the vault, which silently
-    // disarmed the pane for `.obsidian/**` once `show-hidden-files` was
-    // off. There is no longer a parameter that could re-introduce it:
-    // the function takes the change and nothing else, so "unindexed"
-    // cannot be expressed at this seam at all. The view picks the
-    // mechanism instead.
+    // This replaced an earlier degradation floor. The old rule dropped
+    // open/remove (and untracked reset) whenever the path did not map
+    // into the vault, which silently disarmed the pane for
+    // `.obsidian/**` once `show-hidden-files` was off. There is no
+    // longer a parameter that could re-introduce it: the function takes
+    // the change and nothing else, so "unindexed" cannot be expressed at
+    // this seam at all. The view picks the mechanism instead.
     expect(rowMenuItems.length).toBe(1);
     // The paths that used to lose items keep them. `.obsidian/**` is the
     // acceptance case; an untracked row is the one whose reset IS a
@@ -142,15 +140,15 @@ describe("rowMenuItems", () => {
     expect(actions(hiddenConflict)).toEqual(["open"]);
   });
 
-  it("keeps the CR-2026-07-28 per-kind table across every kind and area", () => {
+  it("keeps the per-kind table across every kind and area", () => {
     // The table was never about the vault, so removing that gate must
     // leave it byte-for-byte. Exhaustive rather than sampled: this is
-    // the regression the CR's test plan names.
+    // the regression this test exists to catch.
     //
-    // CR-2026-09-16-git-pane-sweep-and-staged-reset edits EXACTLY ONE
-    // CELL of it: `["deleted", "staged"]` goes from `[]` to `["reset"]`.
-    // Every other row below is byte-for-byte what CR-2026-09-14 left. If
-    // a future diff touches a second cell here, that is a scope breach,
+    // The staged-deletion reset changed EXACTLY ONE CELL of it:
+    // `["deleted", "staged"]` went from `[]` to `["reset"]`. Every other
+    // row below is byte-for-byte what it was before. If a future diff
+    // touches another cell here, that is a behavior change to justify,
     // not a test to update.
     const table: [ChangeKind, ChangeArea, string[]][] = [
       ["modified", "staged", ["open", "reset", "remove"]],
@@ -177,7 +175,7 @@ describe("rowMenuItems", () => {
   });
 });
 
-describe("rowOpenable (git-pane-affordances CR, DP2 as reversed by DP7)", () => {
+describe("rowOpenable", () => {
   it("offers the inline button on every row the menu offers Open for", () => {
     expect(rowOpenable(change("modified", "unstaged"))).toBe(true);
     expect(rowOpenable(change("added", "staged"))).toBe(true);
@@ -192,13 +190,13 @@ describe("rowOpenable (git-pane-affordances CR, DP2 as reversed by DP7)", () => 
   });
 
   it("does NOT consult vault membership — a row outside the index is openable", () => {
-    // DP7 = A reversed DP2's "no vault target, no icon": under
-    // CR-2026-09-14-git-ops-outside-vault a row `git status` reports is
-    // actionable, and the view picks the MECHANISM (Obsidian tab when
-    // indexed, Electron `shell` when not). So there is no parameter
-    // through which "unindexed" could be said here at all — the same
-    // shape rowMenuItems has — and a `.obsidian/**` row, the case the
-    // old gate silently disarmed, carries the icon like any other.
+    // This reverses an earlier "no vault target, no icon" rule: a row
+    // `git status` reports is actionable, and the view picks the
+    // MECHANISM (Obsidian tab when indexed, Electron `shell` when not).
+    // So there is no parameter through which "unindexed" could be said
+    // here at all — the same shape rowMenuItems has — and a
+    // `.obsidian/**` row, the case the old gate silently disarmed,
+    // carries the icon like any other.
     expect(rowOpenable.length).toBe(1);
     const inVault: FileChange = {
       path: "notes/a.md",
@@ -262,7 +260,7 @@ describe("rowOpenable (git-pane-affordances CR, DP2 as reversed by DP7)", () => 
   });
 });
 
-describe("commitRowOpenable (git-pane-affordances CR, DP6 as narrowed by DP7)", () => {
+describe("commitRowOpenable", () => {
   const KINDS: CommitFile["kind"][] = [
     "added",
     "modified",
@@ -278,10 +276,10 @@ describe("commitRowOpenable (git-pane-affordances CR, DP6 as narrowed by DP7)", 
   });
 
   it("offers the button whenever a file EXISTS on disk at the path, whatever the row's kind", () => {
-    // Existence, not vault membership (DP7): the view answers this with
-    // the filesystem, so a file Obsidian never indexed — `.obsidian/**`
-    // with hidden files off, or a repo wider than the vault — still gets
-    // its icon and opens through the OS.
+    // Existence, not vault membership: the view answers this with the
+    // filesystem, so a file Obsidian never indexed — `.obsidian/**` with
+    // hidden files off, or a repo wider than the vault — still gets its
+    // icon and opens through the OS.
     for (const kind of KINDS) {
       expect(commitRowOpenable(commitFile(kind), true), kind).toBe(true);
     }
@@ -296,7 +294,7 @@ describe("commitRowOpenable (git-pane-affordances CR, DP6 as narrowed by DP7)", 
   it("offers nothing when nothing exists there, whatever the row's kind", () => {
     // No icon rather than a dead one: a file the commit ADDED may since
     // have been removed, and the row's kind cannot know that. "Gone" is
-    // the one real absence left after DP7 took vault-indexing out.
+    // the one real absence left once vault-indexing was taken out.
     for (const kind of KINDS) {
       expect(commitRowOpenable(commitFile(kind), false), kind).toBe(false);
     }
@@ -357,10 +355,10 @@ describe("confirmCopy", () => {
   });
 
   it("names the SYSTEM trash on a row Obsidian does not index", () => {
-    // CR-2026-09-14-git-ops-outside-vault, DP2 = A. The unindexed path
-    // trashes through Electron `shell.trashItem`, so the old
-    // unconditional "your vault trash" was simply false there — and the
-    // modal is the one place the user is told where to look to undo it.
+    // The unindexed path trashes through Electron `shell.trashItem`, so
+    // the old unconditional "your vault trash" was simply false there —
+    // and the modal is the one place the user is told where to look to
+    // undo it.
     for (const c of [
       change("modified", "unstaged"),
       change("untracked", "untracked")
@@ -369,7 +367,7 @@ describe("confirmCopy", () => {
       expect(copy.body).toContain("the system trash");
       expect(copy.body).not.toContain("vault trash");
       // Only the destination moves; the tracked/untracked distinction
-      // D1 drew is orthogonal and must survive.
+      // is orthogonal and must survive.
       expect(copy.title).toBe("Move to trash?");
       expect(copy.cta).toBe("Move to trash");
     }
@@ -391,11 +389,10 @@ describe("confirmCopy", () => {
   });
 
   it("staged-deletion RESET copy says the file is RESTORED, not destroyed", () => {
-    // CR-2026-09-16-git-pane-sweep-and-staged-reset, DP1. This reset
-    // restores; it destroys nothing. The default reset copy would be
-    // false for it twice over — nothing is "discarded", and "uncommitted
-    // edits cannot be recovered" is exactly backwards when the committed
-    // version is precisely what comes back.
+    // This reset restores; it destroys nothing. The default reset copy
+    // would be false for it twice over — nothing is "discarded", and
+    // "uncommitted edits cannot be recovered" is exactly backwards when
+    // the committed version is precisely what comes back.
     const copy = confirmCopy("reset", change("deleted", "staged"), true);
     expect(copy.body).toContain("notes/a.md");
     expect(copy.body).toContain("brings the file back");
@@ -411,21 +408,20 @@ describe("confirmCopy", () => {
     expect(copy.body).toContain("stops if it finds anything there");
     // AND NOT ANY PROMISE OF AN OUTCOME. Two absolutes were tried and
     // the accepted TOCTOU residual falsified both: "Nothing is
-    // discarded." (docs review round 1 finding 3) and "...this is
-    // cancelled rather than written over" (round 3 finding 1), the
-    // second of which promised the refusal always fires when inside the
-    // window nothing refuses at all. Both are pinned out here so
-    // neither can return, and so can the giveaway verbs of a third:
-    // this sentence must describe what the code does, never guarantee
-    // what will be true after it.
+    // discarded." and "...this is cancelled rather than written over",
+    // the second of which promised the refusal always fires when inside
+    // the window nothing refuses at all. Both are pinned out here so
+    // neither can return, and so can the giveaway verbs of a third: this
+    // sentence must describe what the code does, never guarantee what
+    // will be true after it.
     expect(copy.body).not.toContain("Nothing is discarded");
     expect(copy.body).not.toContain("nothing here to discard");
     expect(copy.body).not.toContain("cancelled rather than written over");
     expect(copy.body).not.toContain("never");
     expect(copy.body).not.toContain("always");
     expect(copy.body).not.toContain("guarantee");
-    // Distinct from BOTH neighbours the test plan names: the remove copy
-    // and the ordinary modified-row reset copy.
+    // Distinct from BOTH neighbours it could be confused with: the
+    // remove copy and the ordinary modified-row reset copy.
     const modifiedReset = confirmCopy(
       "reset",
       change("modified", "unstaged"),
@@ -469,7 +465,7 @@ describe("confirmCopy", () => {
 });
 
 /**
- * The staged-deletion RECREATION collision (review round 1, blocker).
+ * The staged-deletion RECREATION collision.
  *
  * `git rm a.txt` followed by writing a new `a.txt` is an ordinary
  * sequence, and git reports it as TWO rows for one path — a staged
@@ -480,9 +476,9 @@ describe("confirmCopy", () => {
  * destroys.
  *
  * These cases assert the PURE decision. The view-level proof that no git
- * command runs for a collided row lives in tests/git/row-actions.test.ts,
+ * command runs for a collided row lives in tests/row-actions.test.ts,
  * and the real-git proof that the overwrite is real — and that refusing
- * is what saves the file — lives in tests/git/runner.test.ts.
+ * is what saves the file — lives in tests/runner.test.ts.
  */
 function status(over: Partial<GitStatus> = {}): GitStatus {
   return {
@@ -537,12 +533,12 @@ describe("stagedDeletionCollides", () => {
   });
 
   it("is TRUE when an untracked row sits at a PARENT component", () => {
-    // Round 5's blocker, and the most visible shape of it: the pane is
+    // The ancestor case, and the most visible shape of it: the pane is
     // DISPLAYING the `? notes` row it is about to destroy. `git restore
     // --worktree` creates the missing ancestors with force and unlinks
     // whatever is in the way, so a file at `notes` is destroyed by a
-    // restore of `notes/a.md`. Round 4's `u.path === change.path`
-    // returned false here.
+    // restore of `notes/a.md`. An exact `u.path === change.path`
+    // comparison returned false here.
     expect(
       stagedDeletionCollides(
         deletedStaged,
@@ -664,18 +660,19 @@ const actions2 = (c: FileChange, s: GitStatus) =>
   rowMenuItems(c, s).map((i) => i.action);
 
 /**
- * THE PROBE SOURCE — review round 2.
+ * THE PROBE SOURCE.
  *
- * Round 1's guard read `status.untracked` alone, and git emits NO `?`
- * row when the recreated path is `.gitignore`d: `statusArgs()` runs
- * `--untracked-files=all` without `--ignored`. So the guard saw nothing,
- * the menu offered Reset, and the file was overwritten. The second
- * source is a targeted `git ls-files --others` per staged deletion,
- * whose output these functions turn into the decision.
+ * A guard that reads `status.untracked` alone misses a case: git emits
+ * NO `?` row when the recreated path is `.gitignore`d, because
+ * `statusArgs()` runs `--untracked-files=all` without `--ignored`. Such
+ * a guard sees nothing, the menu offers Reset, and the file is
+ * overwritten. The second source is a targeted `git ls-files
+ * --others` per staged deletion, whose output these functions turn into
+ * the decision.
  *
  * Everything here is the PURE half. The real-git proof that git really
  * withholds that row, and that the pipeline really refuses, is in
- * tests/git/runner.test.ts.
+ * tests/runner.test.ts.
  */
 describe("parseWorktreeProbe", () => {
   it("reads NUL-separated paths and drops the trailing empty token", () => {
@@ -702,9 +699,9 @@ describe("parseWorktreeProbe", () => {
 });
 
 describe("collidesWithProbe", () => {
-  // Returns WHICH path is in the way, not merely whether one is (review
-  // round 5): the Notice has to name something the user can find, and
-  // for an ancestor obstruction that is not the row's path.
+  // Returns WHICH path is in the way, not merely whether one is: the
+  // Notice has to name something the user can find, and for an ancestor
+  // obstruction that is not the row's path.
   it("names the exact path when a file was recreated there", () => {
     expect(collidesWithProbe("notes/a.md", new Set(["notes/a.md"]))).toBe(
       "notes/a.md"
@@ -722,11 +719,11 @@ describe("collidesWithProbe", () => {
   });
 
   it("names the ANCESTOR when an untracked file sits at a parent", () => {
-    // Round 5's blocker. `ls-files` reports an untracked FILE under its
+    // The ancestor case. `ls-files` reports an untracked FILE under its
     // own name, so a probe that includes `notes` among its pathspecs
     // gets `notes` back — and the restore would unlink it to make the
-    // directory. Round 4's prefix rule ran the wrong way and saw
-    // nothing.
+    // directory. A prefix rule that only looks BENEATH the path runs the
+    // wrong way and sees nothing.
     expect(collidesWithProbe("notes/a.md", new Set(["notes"]))).toBe("notes");
   });
 
@@ -797,10 +794,10 @@ describe("restoreTouchedPaths", () => {
 });
 
 describe("respellFromEntries", () => {
-  // Round 5, finding 3: the decidable half of `onDiskSpelling`, pure so
-  // its case-fold branch is reachable on a case-SENSITIVE CI box — where
-  // a successful lstat always meant the exact spelling existed, so no
-  // test could ever reach it before.
+  // The decidable half of `onDiskSpelling`, pure so its case-fold branch
+  // is reachable on a case-SENSITIVE CI box — where a successful lstat
+  // always meant the exact spelling existed, so no test could ever reach
+  // it before.
   it("returns the path unchanged when the entry spells it that way", () => {
     expect(respellFromEntries("notes/Readme.md", ["Readme.md", "x"])).toBe(
       "notes/Readme.md"
@@ -881,9 +878,10 @@ describe("stagedDeletionCollides with the probe source", () => {
   };
 
   it("is TRUE from the probe ALONE when status has no untracked row", () => {
-    // The round-2 blocker as a unit test: this exact status — a staged
-    // deletion and an EMPTY untracked list — is what git reports for an
-    // ignored recreation, and round 1's guard answered `false` for it.
+    // The ignored-recreation case as a unit test: this exact status — a
+    // staged deletion and an EMPTY untracked list — is what git reports
+    // for an ignored recreation, and a status-only guard answers `false`
+    // for it.
     const s = status({ staged: [ignoredRow], untracked: [] });
     expect(stagedDeletionCollides(ignoredRow, s)).toBe(false);
     expect(
@@ -901,7 +899,7 @@ describe("stagedDeletionCollides with the probe source", () => {
   it("KEEPS the status source working when the probe is empty", () => {
     // The two sources are OR-ed, and the plain case must survive a probe
     // that ran and found nothing — otherwise adding the probe would have
-    // silently replaced round 1's fix rather than extending it.
+    // silently replaced the status-based guard rather than extending it.
     expect(
       stagedDeletionCollides(
         deletedStaged,
@@ -913,8 +911,8 @@ describe("stagedDeletionCollides with the probe source", () => {
 
   it("KEEPS the status source working when the probe is null", () => {
     // Null is "no probe answer yet" — before the first refresh, or after
-    // a failed probe. The guard falls back to round 1's behaviour rather
-    // than to 'safe'.
+    // a failed probe. The guard falls back to the status-only behaviour
+    // rather than to 'safe'.
     expect(
       stagedDeletionCollides(
         deletedStaged,
@@ -958,7 +956,7 @@ describe("stagedDeletionCollides with the probe source", () => {
 });
 
 /**
- * The verdict the EXECUTION-TIME check runs on (review round 3).
+ * The verdict the EXECUTION-TIME check runs on.
  *
  * Pure, so the decision that authorises an unrecoverable write is
  * testable without a git binary — `view.ts` supplies only the
@@ -999,15 +997,15 @@ describe("probeVerdict", () => {
   });
 
   it("a FAILED probe is UNKNOWN — and specifically NOT clear", () => {
-    // Part 2 of the round-3 blocker, at its source. The old code turned
-    // this into "not in the set", which downstream was indistinguishable
+    // The failed-probe case, at its source. The old code turned this
+    // into "not in the set", which downstream was indistinguishable
     // from a successful empty probe.
     const verdict = probeVerdict("notes/a.md", { ok: false });
     expect(verdict).toBe("unknown");
     expect(verdict).not.toBe("clear");
   });
 
-  it("an untracked file at a PARENT is COLLIDED — the round-5 blocker", () => {
+  it("an untracked file at a PARENT is COLLIDED — the ancestor case", () => {
     // With the ancestors passed as pathspecs, `ls-files` names the file
     // at `notes`, and the restore would unlink it to make the folder.
     expect(probeVerdict("notes/a.md", { ok: true, stdout: "notes\0" })).toBe(
@@ -1017,9 +1015,9 @@ describe("probeVerdict", () => {
 });
 
 describe("probeVerdictFromSet", () => {
-  // The batched refresh probe's reader (round 5, finding 2): one
-  // `ls-files` answers for every staged-deletion row, and each row reads
-  // its own answer out of the SHARED set.
+  // The batched refresh probe's reader: one `ls-files` answers for every
+  // staged-deletion row, and each row reads its own answer out of the
+  // SHARED set.
   it("attributes each row's answer to the RIGHT row", () => {
     const probed = new Set(["hit.md", "other/blocked"]);
     expect(probeVerdictFromSet("hit.md", probed)).toEqual({
@@ -1077,8 +1075,8 @@ describe("refusalNotice", () => {
   });
 
   it("an ANCESTOR obstruction names the ANCESTOR, not the row", () => {
-    // Round 5. Naming `notes/a.md` when the problem is `notes` sends the
-    // user hunting for a file that is not there — there is nothing at
+    // Naming `notes/a.md` when the problem is `notes` sends the user
+    // hunting for a file that is not there — there is nothing at
     // `notes/a.md` at all, and they would conclude the pane is broken.
     const m = refusalNotice("notes/a.md", "collided", "notes", "ancestor");
     expect(m).toContain("notes exists and is not a folder");
@@ -1123,9 +1121,9 @@ describe("refusalNotice", () => {
 });
 
 /**
- * The FILESYSTEM half of the collision guard (review round 4). Pure, so
- * the whole decision is checkable without touching a disk — `view.ts`
- * performs the `lstat` and hands the outcome here.
+ * The FILESYSTEM half of the collision guard. Pure, so the whole
+ * decision is checkable without touching a disk — `view.ts` performs the
+ * `lstat` and hands the outcome here.
  */
 describe("occupancyVerdict", () => {
   it("absent is clear", () => {
@@ -1145,7 +1143,7 @@ describe("occupancyVerdict", () => {
     expect(v).not.toBe("collided");
   });
 
-  it("an ANCESTOR obstruction is OCCUPIED too — the round-5 shape", () => {
+  it("an ANCESTOR obstruction is OCCUPIED too — the ancestor shape", () => {
     // The walk reports the ancestor rather than the leaf, and the
     // verdict must refuse the same way. The role only steers the Notice.
     expect(
@@ -1167,7 +1165,7 @@ describe("combineVerdicts", () => {
     expect(combineVerdicts("clear", "clear")).toBe("clear");
   });
 
-  it("the filesystem alone can refuse — this IS the round-4 fix", () => {
+  it("the filesystem alone can refuse — this IS the case-only fix", () => {
     // The case-only collision: git's exact matching returns "clear" and
     // the filesystem is the only signal that sees the file.
     expect(combineVerdicts("clear", "occupied")).toBe("occupied");
@@ -1175,7 +1173,7 @@ describe("combineVerdicts", () => {
 
   it("git alone can refuse — the filesystem is not a replacement", () => {
     // Kept because the probe states the directory-prefix rule
-    // explicitly and is the signal three rounds hardened.
+    // explicitly and is the signal most hardened against edge cases.
     expect(combineVerdicts("collided", "clear")).toBe("collided");
   });
 
@@ -1191,9 +1189,9 @@ describe("combineVerdicts", () => {
 
   it("collided outranks occupied when both fire", () => {
     // git's answer is the more specific one, and its message is the one
-    // users have seen since round 1. `"occupied"` is reserved for the
-    // case git could not see, which is exactly when its wording is
-    // needed.
+    // users have seen since the guard first shipped. `"occupied"` is
+    // reserved for the case git could not see, which is exactly when its
+    // wording is needed.
     expect(combineVerdicts("collided", "occupied")).toBe("collided");
   });
 
@@ -1210,7 +1208,7 @@ describe("combineVerdicts", () => {
   });
 });
 
-describe("refusalNotice — the OCCUPIED case (review round 4)", () => {
+describe("refusalNotice — the OCCUPIED case", () => {
   it("names the ON-DISK spelling, not the path the user never typed", () => {
     // The whole reason this verdict exists. The guard knows `Readme.md`
     // (from the staged deletion); the user has `readme.md`.

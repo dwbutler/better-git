@@ -44,9 +44,9 @@ export default class BetterGitPlugin extends Plugin implements GitHost {
 
   }
 
-  // No settings tab: the plugin's one setting, `repoPath`, was removed by
-  // CR-2026-09-14-git-ops-outside-vault (nobody had used it, and
-  // `git rev-parse --show-toplevel` already did the work it claimed to).
+  // No settings tab: the plugin's one setting, `repoPath`, was removed
+  // (nobody had used it, and `git rev-parse --show-toplevel` already did
+  // the work it claimed to).
   // A persisted `data.json` from an older install is simply never read,
   // which is the specified migration — ignored, not honoured.
 
@@ -115,8 +115,8 @@ export default class BetterGitPlugin extends Plugin implements GitHost {
     // IGNORED path must never reach `dirty`, because the flow's dirt
     // filter would then hand it to `git add`, which exits 1 on ignored
     // paths — and the prune that would clear it needs a commit the
-    // refused pane can never produce (doc-gate blocker: the unborn-HEAD
-    // branch used to bypass this set entirely).
+    // refused pane can never produce (the unborn-HEAD branch used to
+    // bypass this set entirely).
     const untrackedRes = await ctx.runner.run(untrackedListArgs(repoPaths));
     if (!untrackedRes.ok) return null;
     const untracked = new Set(parseZList(untrackedRes.stdout));
@@ -170,27 +170,27 @@ export default class BetterGitPlugin extends Plugin implements GitHost {
    * Stage a set of vault-relative paths (`git add` through the hardened
    * runner) — the Review flow's deterministic session-note/attachment
    * sweep. Never commits, never pushes; that stays the user's act in
-   * the pane (phase 1 scope).
+   * the pane.
    */
   async stagePaths(
     paths: string[]
   ): Promise<{ ok: boolean; message: string | null }> {
     const ctx = await this.reviewContext();
     if (ctx === null) {
-      // Not "configured": CR-2026-09-14-git-ops-outside-vault removed the
-      // only repository setting, so an operator sent looking for one would
-      // find nothing. The repo is wherever the vault sits, or nowhere.
+      // Not "configured": the only repository setting has been removed,
+      // so an operator sent looking for one would find nothing. The repo
+      // is wherever the vault sits, or nowhere.
       return {
         ok: false,
         message: "This vault is not inside a git repository."
       };
     }
     const mapped: MappedPath[] = mapToRepo(ctx.base, ctx.root, paths);
-    // A dropped path is a FAILURE here, not a shrug
-    // (CR-2026-09-14-git-ops-outside-vault). `mapToRepo` silently keeps
-    // only its successes, so the old `mapped.length === 0 => {ok: true}`
-    // reported a staging that staged nothing, and the partial case
-    // reported a complete one after staging a subset. Both leave the
+    // A dropped path is a FAILURE here, not a shrug. `mapToRepo` silently
+    // keeps only its successes, so the old
+    // `mapped.length === 0 => {ok: true}` reported a staging that staged
+    // nothing, and the partial case reported a complete one after staging
+    // a subset. Both leave the
     // caller's footprint incomplete while it believes otherwise, so the
     // honest answer is the useful one.
     const unmapped = unmappedPaths(paths, mapped);

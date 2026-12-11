@@ -86,7 +86,7 @@ export function classifyGitFailure(
  * narrowness is affordable because the caller uses this only as a hint:
  * the fallback additionally CONFIRMS unborn-ness with a
  * `rev-parse --verify HEAD` probe before switching to `rm --cached`,
- * which on a born branch would stage a deletion (review R2 finding 15).
+ * which on a born branch would stage a deletion.
  * The probe, not this string, is what makes the fallback safe.
  */
 const UNBORN_HEAD_RE = /could not resolve ('HEAD'|HEAD)(?=\s|$)/;
@@ -100,9 +100,9 @@ const TIMEOUT_MS = 15_000;
  * Commit and push get their own budget: 15s is sized for local status/
  * diff reads, but a push moves packs over a network and a commit can sit
  * behind slow hooks or a GPG pinentry — SIGTERM-killing those at 15s
- * reports failure for work that may have succeeded (review R1 finding 2,
- * git-commit-push CR). Two minutes is generous without letting a truly
- * wedged command hold the write queue forever.
+ * reports failure for work that may have succeeded. Two minutes is
+ * generous without letting a truly wedged command hold the write queue
+ * forever.
  */
 export const SLOW_TIMEOUT_MS = 120_000;
 const MAX_BUFFER = 32 * 1024 * 1024;
@@ -140,16 +140,16 @@ export class GitRunner {
             // Never prompt: with a controlling tty a credential-needing
             // push would block on /dev/tty until the timeout and surface
             // as a misleading "timed out". Disabled, git fails fast with
-            // its own credential error, which the Notice shows verbatim
-            // (review R1 finding 4). The plugin never handles credentials
-            // — interactive auth belongs in the user's terminal.
+            // its own credential error, which the Notice shows verbatim.
+            // The plugin never handles credentials — interactive auth
+            // belongs in the user's terminal.
             GIT_TERMINAL_PROMPT: "0",
             // Paths coming back from `git status` are fed into add/restore/
             // diff as pathspecs, and pathspecs glob by default: with
             // `a[1].md` and `a1.md` both present, `add -- a[1].md` would
-            // stage BOTH (review R1 finding 1, verified live). Literal
-            // matching at the env level covers every command in one place;
-            // `--no-index` args are plain paths and unaffected.
+            // stage BOTH (verified live). Literal matching at the env
+            // level covers every command in one place; `--no-index` args
+            // are plain paths and unaffected.
             GIT_LITERAL_PATHSPECS: "1"
           }
         },

@@ -1,19 +1,19 @@
 /**
  * The indexed/unindexed MECHANISM SWITCH for the git pane's row Open and
- * Remove actions (CR-2026-09-14-git-ops-outside-vault, DP2 = A / DP3 = A).
+ * Remove actions.
  *
- * This is the CR's central behavior and it had no test at all: nothing
- * asserted that an indexed row reaches `fileManager.trashFile` /
- * `workspace.openFile` while an unindexed one reaches Electron's
- * `shell.trashItem` / `shell.openPath`. Two review-round-1 `major`
- * findings both lived in exactly this dispatch and both fixes were left
- * unasserted — re-narrowing `indexedEntryAt()` back to `TFile`, or
- * dropping the third branch of `vaultRelativePath()`, would each have
- * left `npm test` fully green. The folder-trash case and the nested-repo
- * case below are the regression guards for those two findings
- * specifically; see the comments on each.
+ * This is the central behavior of operating on files outside the vault,
+ * and it once had no test at all: nothing asserted that an indexed row
+ * reaches `fileManager.trashFile` / `workspace.openFile` while an
+ * unindexed one reaches Electron's `shell.trashItem` / `shell.openPath`.
+ * Two serious bugs both lived in exactly this dispatch and both fixes
+ * were at first left unasserted — re-narrowing `indexedEntryAt()` back
+ * to `TFile`, or dropping the third branch of `vaultRelativePath()`,
+ * would each have left `npm test` fully green. The folder-trash case and
+ * the nested-repo case below are the regression guards for those two
+ * bugs specifically; see the comments on each.
  *
- * Technique follows tests/git/prefill.test.ts: instances via
+ * Technique follows tests/prefill.test.ts: instances via
  * `Object.create(GitView.prototype)` with only the landing points the
  * methods actually read stubbed, so assertions rather than TypeErrors
  * decide. The write queue and `executeCapturedWrite` are the REAL ones
@@ -27,11 +27,11 @@
  * absolute strings asserted below are the ones production would build,
  * and the `repoRoot === null` cases exercise its own guard.
  *
- * Open is reached as `openNote(path)`: CR-2026-09-11-git-pane-affordances
- * (DP7) reshaped `openRow(change)` to take the repo-relative path so the
- * inline row buttons and the diff header — which hold a `CommitFile` or a
- * bare string, not a `FileChange` — route through the SAME function as
- * the menu. The dispatch under test is unchanged; only the entrance is.
+ * Open is reached as `openNote(path)`: `openRow(change)` was reshaped to
+ * take the repo-relative path so the inline row buttons and the diff
+ * header — which hold a `CommitFile` or a bare string, not a
+ * `FileChange` — route through the SAME function as the menu. The
+ * dispatch under test is unchanged; only the entrance is.
  */
 import {
   existsSync,
@@ -113,9 +113,9 @@ interface Options {
   status?: GitStatus | null;
   /**
    * The view's probe answer — the SECOND source the collision guard
-   * reads (review round 2). Defaults to null, meaning "no probe answer",
-   * which leaves the `status` source in charge and keeps every
-   * pre-existing case in this file meaning exactly what it did.
+   * reads. Defaults to null, meaning "no probe answer", which leaves the
+   * `status` source in charge and keeps every pre-existing case in this
+   * file meaning exactly what it did.
    */
   recreatedPaths?: ReadonlySet<string> | null;
 }
@@ -352,16 +352,15 @@ describe("openNote — the indexed/unindexed mechanism switch", () => {
 
 describe("existsOnDisk — the commit-row and diff-header availability test", () => {
   /**
-   * CR-2026-09-11-git-pane-affordances, DP6 as narrowed by DP7. A
-   * commit-detail row describes a file as it was IN THE COMMIT, so its
+   * A commit-detail row describes a file as it was IN THE COMMIT, so its
    * kind cannot say whether there is anything to open now; the diff
    * header paints for commit diffs too. Both ask this instead, and the
    * question is EXISTENCE, not vault membership: a file Obsidian never
    * indexed (`.obsidian/**` with hidden files off) is on disk and must
-   * get its icon — the old live-`TFile` test suppressed it, which is the
-   * disarming CR-2026-09-14-git-ops-outside-vault called a defect.
-   * Driven against a real directory: the whole point is what the
-   * FILESYSTEM says, independent of what `getAbstractFileByPath` returns.
+   * get its icon — the old live-`TFile` test suppressed it, which is
+   * exactly the disarming that counts as a defect. Driven against a real
+   * directory: the whole point is what the FILESYSTEM says, independent
+   * of what `getAbstractFileByPath` returns.
    */
   let dir = "";
 
@@ -420,12 +419,10 @@ describe("runTrash — the vault trash policy", () => {
   });
 
   it("indexed FOLDER entry still goes to the vault trash", async () => {
-    // Regression guard for review round 1, finding 2
-    // (CR-2026-09-14-git-ops-outside-vault): `indexedEntryAt` returns a
-    // TAbstractFile precisely so Remove is not narrowed to TFile.
-    // Narrowing it would route an entry Obsidian DOES index to the
-    // SYSTEM trash, bypassing the vault trash policy. Re-narrowing must
-    // fail here.
+    // Regression guard: `indexedEntryAt` returns a TAbstractFile
+    // precisely so Remove is not narrowed to TFile. Narrowing it would
+    // route an entry Obsidian DOES index to the SYSTEM trash, bypassing
+    // the vault trash policy. Re-narrowing must fail here.
     const folder = new FakeFolder("dir");
     const h = makeView({ entry: folder });
     runTrash(h.view, "Remove", change("dir"));
@@ -514,13 +511,11 @@ describe("runTrash — the vault trash policy", () => {
 
 describe("nested vault inside a larger repo", () => {
   /**
-   * Regression guard for review round 1, finding 1
-   * (CR-2026-09-14-git-ops-outside-vault). When the vault sits UNDER the
-   * repo root, rows are repo-relative and only those beneath the vault's
-   * own prefix are in the vault. That is `vaultRelativePath`'s third
-   * branch, and it is driven for real here — the mapping is NOT stubbed —
-   * so deleting the branch makes the dispatch fall to Electron and this
-   * test fail.
+   * Regression guard. When the vault sits UNDER the repo root, rows are
+   * repo-relative and only those beneath the vault's own prefix are in
+   * the vault. That is `vaultRelativePath`'s third branch, and it is
+   * driven for real here — the mapping is NOT stubbed — so deleting the
+   * branch makes the dispatch fall to Electron and this test fail.
    */
   const REPO = "/repo";
   const VAULT = "/repo/vault";
@@ -570,14 +565,14 @@ describe("nested vault inside a larger repo", () => {
 });
 
 /**
- * The STAGED-DELETION reset (CR-2026-09-16-git-pane-sweep-and-staged-reset,
- * DP1). This row kind is the one with NO FILE ON DISK, so its whole
- * requirement is negative as much as positive: it must reach git, and it
- * must reach NOTHING ELSE. Driven through `runRowAction` rather than the
- * private restore method, because the branch under test is the dispatch
- * — routing it to `runTrash`, or merely letting it consult the vault
- * index on the way past, is the failure this file exists to catch, and
- * both would be invisible to a test that called the restore directly.
+ * The STAGED-DELETION reset. This row kind is the one with NO FILE ON
+ * DISK, so its whole requirement is negative as much as positive: it
+ * must reach git, and it must reach NOTHING ELSE. Driven through
+ * `runRowAction` rather than the private restore method, because the
+ * branch under test is the dispatch — routing it to `runTrash`, or
+ * merely letting it consult the vault index on the way past, is the
+ * failure this file exists to catch, and both would be invisible to a
+ * test that called the restore directly.
  */
 function runRowAction(
   view: GitView,
@@ -636,13 +631,13 @@ describe("staged-deletion reset — a PURE git operation", () => {
     confirmLastModal();
     await h.settle();
     // TWO git calls now, in this order: the EXECUTION-TIME collision
-    // probe (review round 3) and then the restore it authorises. The
-    // probe is not optional decoration — its position immediately before
-    // the destructive command, inside the queued write, is the fix.
+    // probe and then the restore it authorises. The probe is not
+    // optional decoration — its position immediately before the
+    // destructive command, inside the queued write, is the fix.
     expect(h.calls.git).toEqual([
-      // Ancestors as pathspecs too (review round 5): the restore writes
-      // `notes` as well as `notes/gone.md`, so the probe must ask about
-      // both or a file at `notes` reads as clear.
+      // Ancestors as pathspecs too: the restore writes `notes` as well
+      // as `notes/gone.md`, so the probe must ask about both or a file
+      // at `notes` reads as clear.
       ["ls-files", "--others", "-z", "--", "notes", "notes/gone.md"],
       [
         "restore",
@@ -715,8 +710,8 @@ describe("staged-deletion reset — a PURE git operation", () => {
 
   it("a git failure surfaces a Notice and still refreshes — nothing unhandled", async () => {
     // Only the RESTORE fails here. The execution-time probe must succeed
-    // for the restore to be reached at all (review round 3), so a blanket
-    // failure would exercise the refusal path instead of this one.
+    // for the restore to be reached at all, so a blanket failure would
+    // exercise the refusal path instead of this one.
     const h = makeView({
       gitResultFor: (args) =>
         args[0] === "restore"
@@ -741,21 +736,21 @@ describe("staged-deletion reset — a PURE git operation", () => {
   });
 
   it("runs ONE command, so there is no half-applied state to recover from", async () => {
-    // Recorded deliberately (the CR's test plan says so rather than
-    // leaving the case silently missing): DP1 chose the single atomic
-    // `git restore --source=HEAD --staged --worktree` precisely BECAUSE
-    // the two-step alternative — `restore --staged` then `checkout --` —
-    // can fail between its halves and leave the deletion unstaged with
-    // the file still gone. There is no window between two commands here
-    // to test, and this assertion is what keeps that true: a future
-    // "fix" that splits the restore into two invocations fails here.
+    // Recorded deliberately rather than leaving the case silently
+    // missing: the reset uses the single atomic `git restore
+    // --source=HEAD --staged --worktree` precisely BECAUSE the two-step
+    // alternative — `restore --staged` then `checkout --` — can fail
+    // between its halves and leave the deletion unstaged with the file
+    // still gone. There is no window between two commands here to test,
+    // and this assertion is what keeps that true: a future "fix" that
+    // splits the restore into two invocations fails here.
     const h = makeView();
     runRowAction(h.view, RESET_ITEM, stagedDeletion());
     confirmLastModal();
     await h.settle();
     // Exactly one RESTORE. The other call is the read-only collision
-    // probe (review round 3), which mutates nothing and so cannot
-    // half-apply; the requirement is about the MUTATING command.
+    // probe, which mutates nothing and so cannot half-apply; the
+    // requirement is about the MUTATING command.
     const mutating = h.calls.git.filter((a) => a[0] !== "ls-files");
     expect(mutating).toHaveLength(1);
     expect(mutating[0][0]).toBe("restore");
@@ -786,7 +781,7 @@ describe("staged-deletion reset — a PURE git operation", () => {
   });
 
   it("a staged MODIFICATION's reset still never touches the index", async () => {
-    // Request acceptance item 3, asserted at the dispatch rather than
+    // The no-unstage guarantee, asserted at the dispatch rather than
     // only at the argv builder: a staged-only row's reset is a checkout
     // from the index — a no-op — and must not have become an unstage.
     const h = makeView();
@@ -804,18 +799,18 @@ describe("staged-deletion reset — a PURE git operation", () => {
 });
 
 /**
- * The COLLIDED staged deletion (review round 1, blocker).
+ * The COLLIDED staged deletion.
  *
  * `git rm a.md` then writing a new `a.md` gives one path two rows — a
  * staged deletion and an untracked file — and the atomic restore
  * overwrites the new file with HEAD's content. That content was never
- * committed and reaches no trash, so it is unrecoverable, which is
- * exactly what CR-2026-07-28 D3 forbids.
+ * committed and reaches no trash, so it is unrecoverable — the one
+ * outcome a row action must never have.
  *
- * These are the VIEW-level assertions the blocker asked for: that **no
- * destructive git command runs** for such a row. The pure decision is
- * asserted in tests/git/menu.test.ts; the real-git proof that the
- * overwrite is genuine is in tests/git/runner.test.ts.
+ * These are the VIEW-level assertions: that **no destructive git command
+ * runs** for such a row. The pure decision is asserted in
+ * tests/menu.test.ts; the real-git proof that the overwrite is genuine
+ * is in tests/runner.test.ts.
  */
 function collidedStatus(path = "notes/gone.md"): GitStatus {
   return {
@@ -839,9 +834,9 @@ function showRowMenu(view: GitView, c: FileChange): boolean {
 
 describe("staged-deletion reset — REFUSED when the file has been recreated", () => {
   it("runs NO git command and opens NO modal", async () => {
-    // The blocker's central assertion. Driven through `runRowAction`,
-    // the same entrance a menu click uses, so a guard that only existed
-    // in `rowMenuItems` would not satisfy it.
+    // The central assertion. Driven through `runRowAction`, the same
+    // entrance a menu click uses, so a guard that only existed in
+    // `rowMenuItems` would not satisfy it.
     const h = makeView({ status: collidedStatus() });
     const before = opened.length;
     runRowAction(h.view, RESET_ITEM, stagedDeletion());
@@ -867,7 +862,7 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
     // And it must NOT repeat the modal's safety sentence, which does not
     // apply here — this IS the collision the sentence defers to. Both
     // retired absolutes are pinned out too, so neither can come back
-    // through this path (docs review rounds 1 and 3).
+    // through this path.
     expect(msg).not.toContain("Nothing is discarded");
     expect(msg).not.toContain("nothing here to discard");
     expect(msg).not.toContain("cancelled rather than written over");
@@ -924,9 +919,9 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
     confirmLastModal();
     await h.settle();
     expect(h.calls.git).toEqual([
-      // Ancestors as pathspecs too (review round 5): the restore writes
-      // `notes` as well as `notes/gone.md`, so the probe must ask about
-      // both or a file at `notes` reads as clear.
+      // Ancestors as pathspecs too: the restore writes `notes` as well
+      // as `notes/gone.md`, so the probe must ask about both or a file
+      // at `notes` reads as clear.
       ["ls-files", "--others", "-z", "--", "notes", "notes/gone.md"],
       [
         "restore",
@@ -940,7 +935,7 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
   });
 
   /**
-   * THE IGNORED RECREATION (review round 2's blocker), at the view.
+   * THE IGNORED RECREATION, at the view.
    *
    * `statusArgs()` runs `--untracked-files=all` and NOT `--ignored`, so
    * when the recreated path is `.gitignore`d git emits the staged
@@ -969,7 +964,7 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
 
     it("runs NO git command, because the probe saw the file", async () => {
       // The assertion that would have failed before the fix. Note the
-      // empty `untracked`: round 1's guard had nothing to fire on.
+      // empty `untracked`: a status-only guard has nothing to fire on.
       const h = makeView({
         status: ignoredStatus(),
         recreatedPaths: new Set([IGNORED])
@@ -994,16 +989,16 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
 
     it("WITHOUT the probe the very same status lets the write through", async () => {
       // The bug, pinned. Identical status, probe absent — and the
-      // destructive command runs. This is what round 2 reproduced, and
-      // it is here so that deleting the probe wiring fails a test rather
-      // than quietly restoring the data-loss path.
+      // destructive command runs. This is the data loss as reproduced,
+      // and it is here so that deleting the probe wiring fails a test
+      // rather than quietly restoring the data-loss path.
       const h = makeView({ status: ignoredStatus(), recreatedPaths: null });
       runRowAction(h.view, RESET_ITEM, ignoredRow);
       confirmLastModal();
       await h.settle();
-      // The execution-time probe (review round 3) answers "clear" here —
-      // the harness's default stdout is empty — so it authorises the
-      // restore rather than substituting for the missing cached source.
+      // The execution-time probe answers "clear" here — the harness's
+      // default stdout is empty — so it authorises the restore rather
+      // than substituting for the missing cached source.
       expect(h.calls.git).toEqual([
         ["ls-files", "--others", "-z", "--", ".obsidian", IGNORED],
         ["restore", "--source=HEAD", "--staged", "--worktree", "--", IGNORED]
@@ -1084,9 +1079,9 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
       });
 
       it("BATCHES many staged deletions into a single spawn", async () => {
-        // Round 5, finding 2. This used to be one spawn per row, on
-        // EVERY refresh — and this CR's own `/` sweep makes a 300-row
-        // staged-deletion set one click away, at ~22 ms per spawn.
+        // This used to be one spawn per row, on EVERY refresh — and the
+        // `/` sweep makes a 300-row staged-deletion set one click away,
+        // at ~22 ms per spawn.
         const h = makeView({});
         const paths = Array.from({ length: 300 }, (_, i) => `notes/n${i}.md`);
         await probe(h.view, {
@@ -1112,7 +1107,7 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
       });
 
       it("asks about every ANCESTOR as well as the leaf", async () => {
-        // The round-5 invariant at the refresh site: the menu must be
+        // The ancestor invariant at the refresh site: the menu must be
         // shaped by the same path set the execution-time guard checks,
         // or it offers a Reset the guard then refuses.
         const h = makeView({});
@@ -1197,7 +1192,7 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
       });
 
       it("counts a FILESYSTEM occupancy as a collision, with git silent", async () => {
-        // The round-4 case, at the REFRESH site rather than the
+        // The case-only collision, at the REFRESH site rather than the
         // execution site. Without this, a case-only collision leaves the
         // menu offering a Reset whose modal promises "Nothing is
         // discarded" and which the real guard then refuses — the two
@@ -1249,12 +1244,12 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
       });
 
       it("a FAILED probe marks the path COLLIDED, never a false safe", async () => {
-        // Review round 3, Part 2. It used to `continue` — the path fell
-        // out of the set, and downstream that is INDISTINGUISHABLE from
-        // "probed fine, nothing there". On an operation that destroys an
-        // uncommitted file with no trash behind it, an unknown must not
-        // read as safe, so the failure joins the set and the menu
-        // withholds the item.
+        // It used to `continue` — the path fell out of the set, and
+        // downstream that is INDISTINGUISHABLE from "probed fine,
+        // nothing there". On an operation that destroys an uncommitted
+        // file with no trash behind it, an unknown must not read as
+        // safe, so the failure joins the set and the menu withholds the
+        // item.
         const h = makeView({
           gitResultFor: () => ({
             ok: false,
@@ -1361,10 +1356,9 @@ describe("staged-deletion reset — REFUSED when the file has been recreated", (
 });
 
 /**
- * The `/` sweep button writes WITHOUT confirming (DP3 = A; review round
- * 2, F3).
+ * The `/` sweep button writes WITHOUT confirming.
  *
- * This requirement previously lived in tests/git/groups.test.ts as a
+ * This requirement previously lived in tests/groups.test.ts as a
  * check that `groups.ts` exports no identifier matching /confirm/i. That
  * guarded nothing — a confirmation would be added HERE, in
  * `renderFolderRow()`, so the export list would be unchanged and the
@@ -1416,7 +1410,7 @@ const ROOT_NODE = {
   files: [] as []
 };
 
-describe("the `/` sweep button writes WITHOUT confirming (DP3)", () => {
+describe("the `/` sweep button writes WITHOUT confirming", () => {
   it("stages the whole recursive set on one click, and opens NO modal", async () => {
     const h = makeView();
     // The cursor must be unset or renderFolderRow consults sameCursor;
@@ -1439,7 +1433,7 @@ describe("the `/` sweep button writes WITHOUT confirming (DP3)", () => {
   });
 
   it("unstages the whole set on one click, also without confirming", async () => {
-    // DP2 = A: the Staged zone's mirror button. It dismantles a
+    // The Staged zone's mirror button. It dismantles a
     // deliberately-built commit, which is the one that most invites a
     // confirmation — so it is pinned explicitly rather than assumed to
     // follow from the stage case.
@@ -1473,8 +1467,8 @@ describe("the `/` sweep button writes WITHOUT confirming (DP3)", () => {
   });
 
   it("the root button's LABEL claims the whole repository, matching what it submits", () => {
-    // B2's label change. A button that sweeps the zone while saying "at
-    // the repository root" is the lie the CR set out to remove, and the
+    // The label change. A button that sweeps the zone while saying "at
+    // the repository root" is the lie this label removes, and the
     // aria-label is what a screen reader reads out before the click.
     const h = makeView();
     const { button } = renderFolderRow(h.view, ROOT_NODE, "stage", ["a.md"]);
@@ -1483,20 +1477,20 @@ describe("the `/` sweep button writes WITHOUT confirming (DP3)", () => {
 });
 
 /**
- * THE EXECUTION-TIME COLLISION CHECK (review round 3, blocker).
+ * THE EXECUTION-TIME COLLISION CHECK.
  *
- * Rounds 1 and 2 each added a guard, and each guard evaluates CACHED
- * state at a point BEFORE the write runs: `rowMenuItems()` at menu-build
- * time, `runRowAction()` at click time, the confirm callback when the
- * modal closes. A file recreated after the last refresh — while the
- * modal sat open, or while this write waited in the queue behind other
- * writes — is invisible to all three, and the destructive command runs.
+ * Each of the earlier guards evaluates CACHED state at a point BEFORE
+ * the write runs: `rowMenuItems()` at menu-build time, `runRowAction()`
+ * at click time, the confirm callback when the modal closes. A file
+ * recreated after the last refresh — while the modal sat open, or while
+ * this write waited in the queue behind other writes — is invisible to
+ * all three, and the destructive command runs.
  *
  * So the check that DECIDES now runs live, inside the queued write,
  * immediately before the restore. These are the assertions that pin its
- * POSITION and its FAIL-CLOSED behaviour; `tests/git/runner.test.ts`
+ * POSITION and its FAIL-CLOSED behaviour; `tests/runner.test.ts`
  * proves the same thing against the real binary, and
- * `tests/git/menu.test.ts` covers the pure verdict.
+ * `tests/menu.test.ts` covers the pure verdict.
  */
 describe("the EXECUTION-TIME collision check", () => {
   it("probes immediately before the restore, in that order", async () => {
@@ -1508,7 +1502,7 @@ describe("the EXECUTION-TIME collision check", () => {
   });
 
   it("refuses when the probe finds a file, even though EVERY cached check passed", async () => {
-    // The round-3 window, reproduced: `status` has no `?` row and
+    // The window, reproduced: `status` has no `?` row and
     // `recreatedPaths` is empty, so the menu offered the item, the click
     // let it through, and the confirm callback let it through. Only the
     // live probe sees the truth.
@@ -1558,9 +1552,8 @@ describe("the EXECUTION-TIME collision check", () => {
   });
 
   it("FAILS CLOSED: a failed probe refuses rather than restores", async () => {
-    // Part 2 of the blocker. An unknown must never authorise the one
-    // command in this pane that destroys an uncommitted file with no
-    // trash of any kind behind it.
+    // An unknown must never authorise the one command in this pane that
+    // destroys an uncommitted file with no trash of any kind behind it.
     const h = makeView({
       gitResultFor: (args) =>
         args[0] === "ls-files"
@@ -1614,11 +1607,11 @@ describe("the EXECUTION-TIME collision check", () => {
   });
 
   it("a recreation landing AFTER the confirm still refuses", async () => {
-    // The precise window round 3 found: every cached check has already
-    // run and passed, and the file appears while the write sits in the
-    // queue. Modelled by flipping the probe's answer at the moment the
-    // queued write reaches it — which is exactly when production's probe
-    // would first see the new file.
+    // The precise window: every cached check has already run and passed,
+    // and the file appears while the write sits in the queue. Modelled
+    // by flipping the probe's answer at the moment the queued write
+    // reaches it — which is exactly when production's probe would first
+    // see the new file.
     let recreated = false;
     const h = makeView({
       gitResultFor: (args) =>
@@ -1637,7 +1630,7 @@ describe("the EXECUTION-TIME collision check", () => {
 });
 
 /**
- * The FILESYSTEM half of the execution-time guard (review round 4).
+ * The FILESYSTEM half of the execution-time guard.
  *
  * `repoRoot` in this file is `/repo`, which does not exist — so `lstat`
  * returns ENOENT and the filesystem half answers `"clear"`, leaving
@@ -1648,7 +1641,7 @@ describe("the EXECUTION-TIME collision check", () => {
  */
 describe("the FILESYSTEM half of the collision guard", () => {
   it("refuses when a file occupies the path and git reported NOTHING", async () => {
-    // The round-4 shape, with git's blindness supplied directly: the
+    // The case-only shape, with git's blindness supplied directly: the
     // probe succeeds and comes back EMPTY (exactly what a case-only
     // collision produces against real git), and only the `lstat` sees
     // the file. Before this fix the verdict was "clear" and the restore
@@ -1736,11 +1729,10 @@ describe("the FILESYSTEM half of the collision guard", () => {
 });
 
 /**
- * Review round 4, finding 2: `refusalNotice()` exists so the refusal
- * messages "cannot drift apart", and `view.ts` bypassed it twice — once
- * verbatim, once TRUNCATED so it dropped the actionable remedy. These
- * assert the remedy survives at every site, which is what the truncated
- * copy lost.
+ * `refusalNotice()` exists so the refusal messages "cannot drift apart",
+ * and `view.ts` bypassed it twice — once verbatim, once TRUNCATED so it
+ * dropped the actionable remedy. These assert the remedy survives at
+ * every site, which is what the truncated copy lost.
  */
 describe("every refusal site carries the SAME full message", () => {
   it("the CLICK-time refusal names the remedy", async () => {

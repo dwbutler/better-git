@@ -1,8 +1,7 @@
 /**
- * Pure log-side model for the History tab
- * (CR-2026-07-29-git-commit-history): the `git log` argv builder and its
- * parser, the commit-detail parsers (message, name-status file list,
- * unpushed set), the row time formatter, and the page bookkeeping.
+ * Pure log-side model for the History tab: the `git log` argv builder
+ * and its parser, the commit-detail parsers (message, name-status file
+ * list, unpushed set), the row time formatter, and the page bookkeeping.
  * Nothing here touches Node or the DOM; the view supplies execution.
  */
 
@@ -33,7 +32,7 @@ export const HISTORY_PAGE_SIZE = 100;
 
 /**
  * Field/record separators for the log format. Git does NOT strip these
- * from author names or subjects (verified live, review R2 finding 9) —
+ * from author names or subjects (verified live) —
  * a subject can legally contain either byte — so the parser is
  * defensive instead: extra field separators fold back into the subject
  * (the last field), and the page accounting counts raw records, never
@@ -53,7 +52,7 @@ export interface PageAnchor {
 }
 
 /**
- * First page: bare `git log` — the checked-out branch's history (D2),
+ * First page: bare `git log` — the checked-out branch's history,
  * exactly what `git log` prints in a terminal, and on an unborn branch it
  * fails with git's own "does not have any commits yet", which the view
  * maps to the "No commits yet" empty state.
@@ -64,8 +63,8 @@ export interface PageAnchor {
  * duplicating or dropping rows) and never from the oldest loaded sha
  * (an "oldest-commit cursor" walks only that commit's OWN ancestors,
  * silently dropping merged side-branch commits that fall past a page
- * boundary — review R1 finding 1, measured live: 51 of 476 commits
- * missing on this repo). A pinned sha cannot move, and its traversal is
+ * boundary — measured live: 51 of 476 commits missing on a real
+ * repository). A pinned sha cannot move, and its traversal is
  * identical to page 1's, so `--skip` counts against a stable sequence.
  */
 export function logArgs(limit: number, anchor?: PageAnchor): string[] {
@@ -95,7 +94,7 @@ export interface LogPage {
    * commit. End-of-history detection MUST compare THIS against the
    * requested limit: comparing parsed commits would read a page with
    * one mangled record as "short" and latch historyEnd, silently
-   * hiding all older history (review R2 finding 9).
+   * hiding all older history.
    */
   records: number;
 }
@@ -205,7 +204,7 @@ export function parseNameStatus(stdout: string): CommitFile[] {
   return files;
 }
 
-/** Parse `git rev-list` output into the unpushed-sha set (D3). */
+/** Parse `git rev-list` output into the unpushed-sha set. */
 export function parseRevList(stdout: string): Set<string> {
   return new Set(stdout.split(/\s+/).filter((s) => s !== ""));
 }

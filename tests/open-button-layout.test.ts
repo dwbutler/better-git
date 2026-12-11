@@ -1,20 +1,19 @@
 /**
  * The open-note button's layout and its two reveal routes, MEASURED in
- * a real browser (CR-2026-09-11-git-pane-affordances, review round 2
- * finding 1).
+ * a real browser.
  *
  * `styles.test.ts` pins the rule pairing as text; this checks what the
- * pairing produces, which is the only thing that matters and the thing
- * a text check cannot see: that the hidden button lays out against its
+ * pairing produces, which is the only thing that matters and the thing a
+ * text check cannot see: that the hidden button lays out against its
  * row, scrolls with it, costs the label nothing at rest, and that the
- * two routes DP2 was answered on actually reveal it — a REAL Tab and a
- * REAL pointer move, driven through Chrome's DevTools protocol, so
- * `:focus-visible` and `:hover` are the browser's own verdicts rather
- * than a heuristic guessed at from script `focus()` (which matched
- * `:focus-visible` on one run and not the next). The blocker shipped
- * the opposite of the keyboard route: with no positioned row the
- * button's containing block was the document, `focus()` scrolled the
- * window 3662px and the rail 0, and the button was never revealed.
+ * two reveal routes it is designed around actually reveal it — a REAL
+ * Tab and a REAL pointer move, driven through Chrome's DevTools
+ * protocol, so `:focus-visible` and `:hover` are the browser's own
+ * verdicts rather than a heuristic guessed at from script `focus()`
+ * (which matched `:focus-visible` on one run and not the next). A first
+ * version shipped the opposite of the keyboard route: with no positioned
+ * row the button's containing block was the document, `focus()` scrolled
+ * the window 3662px and the rail 0, and the button was never revealed.
  *
  * Runs against the real `styles/git.css` in headless Chrome over
  * `--remote-debugging-pipe` (fds 3/4, NUL-delimited JSON — no port, no
@@ -26,15 +25,15 @@
  * limit of this coverage: the suite cannot see layout without a
  * browser, and this is the one test that borrows one.
  *
- * A binary that exists but cannot RUN is the same case wearing a path
- * (review round 3, R3-F1: the review sandbox's Chrome aborts with
- * SIGABRT). The first version waited out the 60s hook timeout and then
- * the 10s cleanup timeout — every CDP call was a resolve-only promise
- * nothing ever rejected, and close() listened for an exit that had
- * already happened. Now the child's own `error`/`exit` reject every
- * pending and future call, startup is bounded, close is idempotent, and
- * a launch failure skips each measurement with the reason rather than
- * failing the gate for a browser the suite does not have.
+ * A binary that exists but cannot RUN is the same case wearing a path (a
+ * sandboxed Chrome, for one, aborts with SIGABRT). The first version
+ * waited out the 60s hook timeout and then the 10s cleanup timeout —
+ * every CDP call was a resolve-only promise nothing ever rejected, and
+ * close() listened for an exit that had already happened. Now the
+ * child's own `error`/`exit` reject every pending and future call,
+ * startup is bounded, close is idempotent, and a launch failure skips
+ * each measurement with the reason rather than failing the gate for a
+ * browser the suite does not have.
  */
 import { ChildProcess, spawn } from "node:child_process";
 import {
@@ -110,10 +109,10 @@ function workingTreeFixture(): string {
   );
 }
 
-/** The commit-detail rail (renderCommitDetail → renderCommitFileRow,
- * DP6): message region on top, then the file list in ITS OWN scroller,
- * `.dgit-hist-files-scroll`; the rows are `.dgit-row.dgit-hist-file`
- * and carry the open-note button and nothing else. */
+/** The commit-detail rail (renderCommitDetail → renderCommitFileRow):
+ * message region on top, then the file list in ITS OWN scroller,
+ * `.dgit-hist-files-scroll`; the rows are `.dgit-row.dgit-hist-file` and
+ * carry the open-note button and nothing else. */
 function commitFixture(): string {
   const rows = Array.from(
     { length: ROWS },
@@ -156,7 +155,7 @@ class Chrome {
   /** Set once the child is gone — by its own doing (a crash, a SIGABRT,
    * a path that is not really Chrome) or by close(). Every pending and
    * future CDP call rejects with it, so nothing can wait on a dead
-   * process (R3-F1). */
+   * process. */
   private gone: Error | null = null;
   private closing = false;
 
@@ -293,11 +292,10 @@ class Chrome {
     await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
   }
 
-  /** SIGKILL, not SIGTERM: a fresh-profile headless Chrome takes ~20s
-   * to shut down politely, and nothing here needs saving. Idempotent —
-   * a child that already exited resolves at once instead of waiting for
-   * an `exit` that fired before anyone listened (R3-F1's second
-   * timeout). */
+  /** SIGKILL, not SIGTERM: a fresh-profile headless Chrome takes ~20s to
+   * shut down politely, and nothing here needs saving. Idempotent — a
+   * child that already exited resolves at once instead of waiting for
+   * an `exit` that fired before anyone listened. */
   close(): Promise<void> {
     this.closing = true;
     if (
@@ -342,7 +340,7 @@ interface Hovered {
 const ROW3 = "document.querySelectorAll('.dgit-row')[3]";
 const LABEL3 = "document.querySelectorAll('.dgit-path')[3]";
 const SCROLLER = "document.querySelector('.dgit-detail-scroll')";
-/** The commit detail's file list scrolls on its own (DP6 fixture). */
+/** The commit detail's file list scrolls on its own (commit fixture). */
 const COMMIT_SCROLLER = "document.querySelector('.dgit-hist-files-scroll')";
 
 describe.skipIf(CHROME === null)("open-note button layout (headless Chrome)", () => {
@@ -377,9 +375,9 @@ describe.skipIf(CHROME === null)("open-note button layout (headless Chrome)", ()
       await chrome.open(pathToFileURL(tree).href);
     } catch (err) {
       // A Chrome path that exists but cannot run is the no-browser case
-      // wearing a binary's name (R3-F1). Skip the measurements, saying
-      // why, rather than fail a gate over a browser the suite has not
-      // got — the same honesty as the describe-level skip above.
+      // wearing a binary's name. Skip the measurements, saying why,
+      // rather than fail a gate over a browser the suite has not got —
+      // the same honesty as the describe-level skip above.
       unavailable = err instanceof Error ? err.message : String(err);
       await chrome.close();
       console.warn(`open-button-layout: skipping — ${unavailable}`);
@@ -441,8 +439,8 @@ describe.skipIf(CHROME === null)("open-note button layout (headless Chrome)", ()
       labelWidth: ${LABEL3}.getBoundingClientRect().width
     }))()`);
 
-    // The commit-detail rail (DP6), on its own page: the same rows and
-    // the same button, but under `.dgit-hist-files-scroll` rather than
+    // The commit-detail rail, on its own page: the same rows and the
+    // same button, but under `.dgit-hist-files-scroll` rather than
     // `.dgit-detail-scroll` — so the thing to measure is that THAT
     // scroller is the one a deep focus moves.
     const commit = join(dir, "commit.html");
@@ -522,7 +520,7 @@ describe.skipIf(CHROME === null)("open-note button layout (headless Chrome)", ()
     expect(hovered.labelWidth).toBeLessThan(rest.labelWidth);
   });
 
-  describe("commit-detail rows (DP6)", () => {
+  describe("commit-detail rows", () => {
     measured("hide the button inside the rail at rest, inert, with the badge the hit target", () => {
       expect(commitRest.docScrollHeight).toBeLessThanOrEqual(WINDOW.height);
       expect(commitRest.buttonOpacity).toBe("0");

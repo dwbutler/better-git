@@ -11,7 +11,7 @@
 export function statusArgs(): string[] {
   // -uall expands untracked directories into per-file rows; without it a
   // brand-new folder is one `dir/` entry whose synthesized diff fails and
-  // whose stage control operates on the whole directory (review R1).
+  // whose stage control operates on the whole directory.
   return [
     "status",
     "--porcelain=v2",
@@ -25,7 +25,7 @@ export function statusArgs(): string[] {
  * A staged rename must name BOTH sides, like unstageArgs: with the
  * pathspec limited to the destination alone, git cannot pair the rename
  * (the source's deletion is filtered out) and renders the whole file as a
- * new-file add instead of the actual edits (review R2, verified live).
+ * new-file add instead of the actual edits (verified live).
  */
 export function stagedDiffArgs(path: string, origPath?: string): string[] {
   const args = ["diff", "--cached", "--no-color", "--", path];
@@ -57,8 +57,7 @@ export function stageArgs(path: string): string[] {
 
 /**
  * Stage a whole set of paths in one invocation (the Review flow's
- * deterministic session-note/attachment sweep,
- * CR-2026-08-03-session-review-autocommit). Same discipline as
+ * deterministic session-note/attachment sweep). Same discipline as
  * stageArgs: `--` before every pathspec, literal matching via the
  * runner's GIT_LITERAL_PATHSPECS.
  */
@@ -111,7 +110,7 @@ export function untrackedListArgs(paths: string[]): string[] {
 /**
  * Unstaging a staged rename must name BOTH sides: restoring only the new
  * path unstages the add but leaves the old path's staged deletion behind,
- * a confusing half-state (review R1).
+ * a confusing half-state.
  */
 export function unstageArgs(path: string, origPath?: string): string[] {
   const args = ["restore", "--staged", "--", path];
@@ -121,12 +120,11 @@ export function unstageArgs(path: string, origPath?: string): string[] {
 
 /**
  * Unstage a whole path set in one `git restore --staged` — the
- * folder-header unstage (CR-2026-08-25-git-history-inline-files, DP8).
- * Same rename discipline as unstageArgs: a staged rename must name BOTH
- * sides, so callers build the set with subtreePathSets (the per-render
- * derivation the hierarchical tree paints from; zoneFolderPaths is its
- * per-folder equivalent and the tests' oracle), which emits the origPath
- * alongside the new path.
+ * folder-header unstage. Same rename discipline as unstageArgs: a staged
+ * rename must name BOTH sides, so callers build the set with
+ * subtreePathSets (the per-render derivation the hierarchical tree paints
+ * from; zoneFolderPaths is its per-folder equivalent and the tests'
+ * oracle), which emits the origPath alongside the new path.
  */
 export function unstagePathsArgs(paths: string[]): string[] {
   return ["restore", "--staged", "--", ...paths];
@@ -144,9 +142,9 @@ export function rmCachedArgs(path: string): string[] {
 
 /**
  * Path-set variant of rmCachedArgs for the folder-header unstage's
- * unborn-branch fallback (CR-2026-08-25-git-history-inline-files, DP8).
- * The same HEAD-less contract applies: everything staged is an add, so
- * removing the index entries is the equivalent restore.
+ * unborn-branch fallback. The same HEAD-less contract applies: everything
+ * staged is an add, so removing the index entries is the equivalent
+ * restore.
  */
 export function rmCachedPathsArgs(paths: string[]): string[] {
   return ["rm", "--cached", "-r", "--", ...paths];
@@ -154,18 +152,18 @@ export function rmCachedPathsArgs(paths: string[]): string[] {
 
 /**
  * Discard a tracked row's working-tree change: restore the file from the
- * INDEX (CR-2026-07-28-git-row-open-delete-icons, D1 "reset"). Source is
- * deliberately the index, not HEAD — resetting must never touch what is
- * staged (unstage has its own control), so a file with staged edits
- * restores to those, and a staged-only row's reset is a no-op. Untracked
- * rows never reach this (resetKind routes them to the trash — vault or
- * system, per the view's dispatch), and STAGED DELETIONS never reach it
- * either: their pathspec matches nothing in the index and the command
- * would error, so they take restoreStagedDeletionArgs below instead
- * (CR-2026-09-16-git-pane-sweep-and-staged-reset). This builder is
- * unchanged by that CR, and deliberately so: index-never still holds
- * everywhere it is used, which is what keeps a staged-only
- * modification's reset a no-op rather than a surprise unstage.
+ * INDEX (the row's "reset" action). Source is deliberately the index, not
+ * HEAD — resetting must never touch what is staged (unstage has its own
+ * control), so a file with staged edits restores to those, and a
+ * staged-only row's reset is a no-op. Untracked rows never reach this
+ * (resetKind routes them to the trash — vault or system, per the view's
+ * dispatch), and STAGED DELETIONS never reach it either: their pathspec
+ * matches nothing in the index and the command would error, so they take
+ * restoreStagedDeletionArgs below instead. This builder did not change
+ * when that staged-deletion path was added, and deliberately so:
+ * index-never still holds everywhere it is used, which is what keeps a
+ * staged-only modification's reset a no-op rather than a surprise
+ * unstage.
  */
 export function resetArgs(path: string): string[] {
   return ["checkout", "--", path];
@@ -173,12 +171,11 @@ export function resetArgs(path: string): string[] {
 
 /**
  * Restore a STAGED DELETION — the one row kind whose reset cannot go
- * through resetArgs (CR-2026-09-16-git-pane-sweep-and-staged-reset,
- * DP1). The file is dropped from the index and NORMALLY absent from the
- * working tree too, so there is nothing for `checkout --` to match; only
- * HEAD still holds it. ("Normally" is load-bearing: the path can be
- * occupied again — recreated, or an occupied ancestor — which is the
- * collision `view.ts` guards at execution time and REFUSES. This
+ * through resetArgs. The file is dropped from the index and NORMALLY
+ * absent from the working tree too, so there is nothing for `checkout --`
+ * to match; only HEAD still holds it. ("Normally" is load-bearing: the
+ * path can be occupied again — recreated, or an occupied ancestor — which
+ * is the collision `view.ts` guards at execution time and REFUSES. This
  * function builds argv and checks nothing; it must never be called
  * without that guard.)
  * `--source=HEAD --staged --worktree` puts it back in both places in ONE
@@ -211,7 +208,7 @@ export function restoreStagedDeletionArgs(path: string): string[] {
  * Probe whether HEAD resolves. Exit 0 = born branch; nonzero = unborn.
  * The unstage fallback runs only when this CONFIRMS unborn-ness — the
  * error-message match alone must never reroute an unstage into `rm
- * --cached`, which on a born branch stages a deletion (review R2).
+ * --cached`, which on a born branch stages a deletion.
  */
 export function verifyHeadArgs(): string[] {
   return ["rev-parse", "--verify", "--quiet", "HEAD"];
@@ -222,7 +219,7 @@ export function verifyHeadArgs(): string[] {
  * root, and the ABSOLUTE git dir. The latter is what the fs watcher must
  * watch — when `.git` is a pointer file (linked worktrees, submodules),
  * index/HEAD live under the main repo's `.git/worktrees/<name>/` and
- * watching the pointer file would observe nothing (review R1).
+ * watching the pointer file would observe nothing.
  */
 export function repoInfoArgs(): string[] {
   return ["rev-parse", "--show-toplevel", "--absolute-git-dir"];
@@ -233,7 +230,7 @@ export function repoInfoArgs(): string[] {
  * argv element after `-m` — execFile passes it verbatim (newlines, quotes,
  * leading dashes are inert data, not options), so no escaping happens here
  * and none is needed. No `-a`, no `--allow-empty`: the view only enables
- * commit with ≥1 staged file and a non-empty message (D2).
+ * commit with ≥1 staged file and a non-empty message.
  */
 export function commitArgs(message: string): string[] {
   return ["commit", "-m", message];
@@ -241,10 +238,10 @@ export function commitArgs(message: string): string[] {
 
 /**
  * Bare `git push` — the current branch to its configured upstream, exactly
- * what the user's own `git push` would do (D1). Deliberately no remote, no
+ * what the user's own `git push` would do. Deliberately no remote, no
  * refspec, no `--set-upstream`, no `--force`: those are the remote-
- * management surface the CR scopes out, and the view disables Push when no
- * upstream exists rather than creating one.
+ * management surface the plugin deliberately leaves out, and the view
+ * disables Push when no upstream exists rather than creating one.
  */
 export function pushArgs(): string[] {
   return ["push"];
@@ -252,8 +249,8 @@ export function pushArgs(): string[] {
 
 /**
  * Full message (subject + body, %B verbatim) of one commit for the
- * History detail pane (git-commit-history D1). `-s` suppresses the diff;
- * the message loads per selection, never in the list page.
+ * History detail pane. `-s` suppresses the diff; the message loads per
+ * selection, never in the list page.
  */
 export function showMessageArgs(sha: string): string[] {
   return ["show", "-s", "--format=%B", sha];
@@ -306,10 +303,9 @@ export function showFileDiffArgs(
 
 /**
  * The commits on HEAD not yet on the configured upstream — the unpushed
- * set the History list badges (git-commit-history D3). Bounded by the
- * ahead count, so the output stays tiny. Callers only run this when an
- * upstream exists; on a gone upstream git errors and the caller degrades
- * to no badges.
+ * set the History list badges. Bounded by the ahead count, so the output
+ * stays tiny. Callers only run this when an upstream exists; on a gone
+ * upstream git errors and the caller degrades to no badges.
  */
 export function unpushedArgs(): string[] {
   return ["rev-list", "HEAD", "^@{upstream}"];
@@ -318,7 +314,7 @@ export function unpushedArgs(): string[] {
 /**
  * Does a file exist in the WORKING TREE at a path git does not have in
  * the index? The targeted probe behind the staged-deletion collision
- * guard (CR-2026-09-16-git-pane-sweep-and-staged-reset, review round 2).
+ * guard.
  *
  * **`--exclude-standard` IS DELIBERATELY ABSENT, and that is the whole
  * point of this builder.** Everywhere else in this file — see
@@ -328,7 +324,7 @@ export function unpushedArgs(): string[] {
  * file*, it is *would the restore overwrite something*, and
  * `git restore --source=HEAD --staged --worktree` overwrites an IGNORED
  * file exactly as happily as a listed one. Adding the flag back
- * re-opens the blocker this builder exists to close.
+ * re-opens the data loss this builder exists to close.
  *
  * WHY A PROBE RATHER THAN A WIDER `git status`. The obvious fix was
  * `--ignored` on `statusArgs()`, reading the `!` rows the parser already
@@ -350,11 +346,11 @@ export function unpushedArgs(): string[] {
  *
  * `-z` because the answer is a path and paths may contain newlines.
  *
- * **IT TAKES A PATH LIST, AND THE CALLER PASSES EVERY ANCESTOR** (review
- * round 5). `git restore --worktree` creates each missing ancestor
- * directory with force and UNLINKS whatever is in the way, so a file or
- * symlink at `notes` is destroyed by a restore of `notes/a.md`. Probing
- * only `notes/a.md` returns empty in that state — the untracked entry is
+ * **IT TAKES A PATH LIST, AND THE CALLER PASSES EVERY ANCESTOR.**
+ * `git restore --worktree` creates each missing ancestor directory with
+ * force and UNLINKS whatever is in the way, so a file or symlink at
+ * `notes` is destroyed by a restore of `notes/a.md`. Probing only
+ * `notes/a.md` returns empty in that state — the untracked entry is
  * `notes`, and a pathspec of `notes/a.md` cannot match it — so the
  * verdict read `clear` and the restore ran. Callers pass
  * `restoreTouchedPaths(path)` (`menu.ts`): every path the command may
@@ -366,14 +362,12 @@ export function unpushedArgs(): string[] {
  * DEDUPLICATED union of every staged-deletion row's touched paths —
  * `ls-files` accepts any number of pathspecs, so one spawn per
  * `chunkPathspecs` chunk replaced the per-row loop that made a
- * 300-deletion refresh block for ~6.6 s (round 5, finding 2). One chunk
- * is the realistic case and not a guarantee: a list above the argv
- * budget is split, and each chunk is its own call (docs review round 1,
- * finding 5). The
- * per-path semantics are identical either way: see `collidesWithProbe`
- * and `probeVerdictFromSet`, which key every rule on the row's own path
- * and its own ancestors, so one row's entries cannot be misattributed to
- * another's.
+ * 300-deletion refresh block for ~6.6 s. One chunk is the realistic case
+ * and not a guarantee: a list above the argv budget is split, and each
+ * chunk is its own call. The per-path semantics are identical either way:
+ * see `collidesWithProbe` and `probeVerdictFromSet`, which key every rule
+ * on the row's own path and its own ancestors, so one row's entries
+ * cannot be misattributed to another's.
  */
 export function worktreeCollisionProbeArgs(paths: readonly string[]): string[] {
   return ["ls-files", "--others", "-z", "--", ...paths];

@@ -105,6 +105,6 @@ directions.
 
 This code was extracted on 2026-12-04 from a private monorepo and started
 with a fresh history: the first commit is the code as it stood then.
-Comments that cite `CR-YYYY-MM-DD-…` ids refer to that repo's change
-records, which are not public; the comment itself carries the reasoning that
-matters.
+Comments sometimes describe how a rule was arrived at ("an earlier version
+of this guard…"); that history happened in the private repo and is not
+recorded anywhere public. The comment carries the reasoning that matters.

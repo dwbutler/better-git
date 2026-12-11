@@ -44,7 +44,7 @@ export interface GitStatus {
   /**
    * The configured upstream (`# branch.upstream origin/main`), null when
    * none is set — in which case Push is disabled rather than the plugin
-   * setting one (CR-2026-07-22-git-commit-push non-goal).
+   * setting one (a deliberate non-goal).
    */
   upstream: string | null;
   /**
@@ -53,7 +53,7 @@ export interface GitStatus {
    * "upstream gone" state (remote branch deleted after a merge): git
    * emits branch.upstream but no branch.ab there, and a bare `git push`
    * would succeed and recreate the branch — so null must stay
-   * distinguishable from "+0 -0" in-sync (review R1 finding 1).
+   * distinguishable from "+0 -0" in-sync.
    * `behind` is display-only awareness — pull is out of scope.
    */
   ab: { ahead: number; behind: number } | null;
