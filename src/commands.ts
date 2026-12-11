@@ -254,6 +254,38 @@ export function pushArgs(): string[] {
 }
 
 /**
+ * Bare `git fetch` — the current branch's upstream remote, exactly what
+ * the user's own `git fetch` would do. It moves remote-tracking refs and
+ * nothing else: no file in the working tree, no local branch. No
+ * `--prune`, no `--all`, no remote name, for the same reason Push names
+ * none.
+ */
+export function fetchArgs(): string[] {
+  return ["fetch"];
+}
+
+/**
+ * Pull from the configured upstream, FAST-FORWARD ONLY. A fast-forward
+ * moves the branch to commits that already contain everything local, so
+ * it cannot produce a merge conflict; when the branch has diverged git
+ * refuses and changes nothing.
+ *
+ * The other two flags are what keep "cannot conflict" true whatever the
+ * user's git config says:
+ *
+ * - `--no-rebase` — with `pull.rebase=true`, older gits let the config
+ *   turn a diverged pull into a rebase. Stating it leaves only the
+ *   fast-forward.
+ * - `--no-autostash` — with `merge.autoStash=true` git would stash
+ *   uncommitted edits, fast-forward, and re-apply the stash, and that
+ *   re-apply CAN conflict. Without it git refuses up front when an
+ *   incoming commit touches a file with uncommitted edits.
+ */
+export function pullArgs(): string[] {
+  return ["pull", "--ff-only", "--no-rebase", "--no-autostash"];
+}
+
+/**
  * Full message (subject + body, %B verbatim) of one commit for the
  * History detail pane. `-s` suppresses the diff; the message loads per
  * selection, never in the list page.

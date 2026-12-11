@@ -5,7 +5,14 @@
  *
  * This file is the ONLY module that touches the Obsidian Plugin lifecycle.
  */
-import { FileSystemAdapter, Plugin, WorkspaceLeaf } from "obsidian";
+import {
+  App,
+  FileSystemAdapter,
+  Plugin,
+  PluginSettingTab,
+  Setting,
+  WorkspaceLeaf
+} from "obsidian";
 import {
   numstatHeadArgs,
   repoInfoArgs,
@@ -23,10 +30,21 @@ import {
   unmappedPaths
 } from "./review";
 import { GitRunner } from "./runner";
+import type { BetterGitSettings } from "./settings";
+import { DEFAULT_SETTINGS, parseSettings } from "./settings";
 import { GIT_VIEW_TYPE, GitView } from "./view";
 
 export default class BetterGitPlugin extends Plugin implements GitHost {
+  /**
+   * The three remote switches (settings.ts). The view reads this at the
+   * moment of use, so a toggle takes effect without a reload.
+   */
+  settings: BetterGitSettings = { ...DEFAULT_SETTINGS };
+
   async onload(): Promise<void> {
+    this.settings = parseSettings(await this.loadData());
+    this.addSettingTab(new BetterGitSettingTab(this.app, this));
+
     this.registerView(
       GIT_VIEW_TYPE,
       (leaf: WorkspaceLeaf) => new GitView(leaf, this)
@@ -44,11 +62,17 @@ export default class BetterGitPlugin extends Plugin implements GitHost {
 
   }
 
-  // No settings tab: the plugin's one setting, `repoPath`, was removed
-  // (nobody had used it, and `git rev-parse --show-toplevel` already did
-  // the work it claimed to).
-  // A persisted `data.json` from an older install is simply never read,
-  // which is the specified migration — ignored, not honoured.
+  // The repository is NOT a setting: `repoPath` was removed (nobody had
+  // used it, and `git rev-parse --show-toplevel` already did the work it
+  // claimed to). `parseSettings` ignores that key in a `data.json` an
+  // older install left behind, and the first save drops it.
+
+  /** Change one switch and persist. `data.json` is first written here —
+   *  an install that never touches the settings tab never has one. */
+  async updateSettings(patch: Partial<BetterGitSettings>): Promise<void> {
+    this.settings = { ...this.settings, ...patch };
+    await this.saveData(this.settings);
+  }
 
   private async activateGit(): Promise<void> {
     const workspace = this.app.workspace;
@@ -228,5 +252,56 @@ export default class BetterGitPlugin extends Plugin implements GitHost {
     const [root] = res.stdout.trim().split("\n");
     if (!root) return null;
     return { runner: new GitRunner(root), root, base };
+  }
+}
+
+class BetterGitSettingTab extends PluginSettingTab {
+  constructor(
+    app: App,
+    private host: BetterGitPlugin
+  ) {
+    super(app, host);
+  }
+
+  display(): void {
+    const { containerEl } = this;
+    containerEl.empty();
+    const { settings } = this.host;
+
+    new Setting(containerEl)
+      .setName("Fetch in the background")
+      .setDesc(
+        "While the Git pane is open, run git fetch when it opens, when the window regains focus, and every five minutes, so the count of commits to pull stays current. Fetching changes none of your files."
+      )
+      .addToggle((toggle) =>
+        toggle.setValue(settings.backgroundFetch).onChange(async (value) => {
+          await this.host.updateSettings({ backgroundFetch: value });
+          // Auto-pull's row depends on this one.
+          this.display();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Pull automatically")
+      .setDesc(
+        "After a background fetch, fast-forward this branch when it is only behind its upstream. Never merges or rebases: if you have commits the upstream lacks, or uncommitted edits to a file the new commits change, nothing is pulled. Needs background fetch."
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(settings.autoPull)
+          .setDisabled(!settings.backgroundFetch)
+          .onChange((value) => this.host.updateSettings({ autoPull: value }))
+      );
+
+    new Setting(containerEl)
+      .setName("Push automatically")
+      .setDesc(
+        "Push after each commit you make in the Git pane, when the branch has an upstream. Commits made elsewhere are not pushed."
+      )
+      .addToggle((toggle) =>
+        toggle
+          .setValue(settings.autoPush)
+          .onChange((value) => this.host.updateSettings({ autoPush: value }))
+      );
   }
 }

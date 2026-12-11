@@ -98,11 +98,17 @@
   color: var(--text-faint);
 }
 
+.dgit-upstream-note--stale {
+  color: var(--text-warning);
+}
+
+.dgit-pull,
 .dgit-push {
   font-size: var(--font-ui-smaller);
   padding: 2px 10px;
 }
 
+.dgit-pull:disabled,
 .dgit-push:disabled {
   opacity: 0.5;
   cursor: default;

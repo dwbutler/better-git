@@ -54,7 +54,7 @@ export interface GitStatus {
    * emits branch.upstream but no branch.ab there, and a bare `git push`
    * would succeed and recreate the branch — so null must stay
    * distinguishable from "+0 -0" in-sync.
-   * `behind` is display-only awareness — pull is out of scope.
+   * `behind` is only as fresh as the last fetch.
    */
   ab: { ahead: number; behind: number } | null;
   staged: FileChange[];

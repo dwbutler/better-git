@@ -1,14 +1,18 @@
 import {
+  pullArgs,
   rmCachedArgs,
   rmCachedPathsArgs,
   stageArgs,
   stagePathsArgs,
+  statusArgs,
   unstageArgs,
   unstagePathsArgs,
   verifyHeadArgs
 } from "./commands";
 import { GitResult, isUnbornHeadMessage } from "./runner";
-import type { FileChange } from "./status";
+import type { BetterGitSettings } from "./settings";
+import { parseStatus } from "./status";
+import type { FileChange, GitStatus } from "./status";
 
 export type GitWriteLabel = "Stage" | "Unstage";
 export type RunGit = (args: string[]) => Promise<GitResult>;
@@ -135,6 +139,142 @@ export function pushState(
   if (ab === null) return { enabled: true, reason: "upstream_gone" };
   if (ab.ahead <= 0) return { enabled: false, reason: "nothing_to_push" };
   return { enabled: true, reason: "ready" };
+}
+
+export type PullState =
+  | { enabled: true; reason: "ready" }
+  | { enabled: false; reason: "no_upstream" | "upstream_gone" };
+
+/**
+ * Pull enablement. Unlike Push it does NOT wait for a behind count: the
+ * count is only as fresh as the last fetch, and a user who knows the
+ * remote just moved must be able to pull now. Disabled only when there
+ * is nothing to pull FROM — no upstream, or an upstream whose remote
+ * branch is gone.
+ */
+export function pullState(
+  upstream: string | null,
+  ab: { ahead: number; behind: number } | null
+): PullState {
+  if (upstream === null) return { enabled: false, reason: "no_upstream" };
+  if (ab === null) return { enabled: false, reason: "upstream_gone" };
+  return { enabled: true, reason: "ready" };
+}
+
+/**
+ * Push by itself after a commit made in the pane? Only to an upstream
+ * that exists: with none there is nowhere to push, and with the remote
+ * branch gone a push would recreate it — fine when the user clicks Push,
+ * too surprising to do unasked.
+ */
+export function shouldAutoPush(
+  settings: BetterGitSettings,
+  upstream: string | null,
+  ab: { ahead: number; behind: number } | null
+): boolean {
+  return settings.autoPush && upstream !== null && ab !== null;
+}
+
+/**
+ * Pull by itself after a background fetch? Only when the branch is
+ * strictly behind — nothing local to reconcile, so the fast-forward
+ * cannot be refused for divergence — and never in the middle of a merge.
+ * `status` must be read AFTER the fetch.
+ */
+export function shouldAutoPull(
+  settings: BetterGitSettings,
+  status: Pick<GitStatus, "upstream" | "ab" | "conflicted">
+): boolean {
+  return (
+    settings.backgroundFetch &&
+    settings.autoPull &&
+    status.upstream !== null &&
+    status.ab !== null &&
+    status.ab.behind > 0 &&
+    status.ab.ahead === 0 &&
+    status.conflicted.length === 0
+  );
+}
+
+/** How often the open pane fetches by itself. */
+export const FETCH_INTERVAL_MS = 5 * 60_000;
+/** The shortest gap between fetches when the window regains focus. */
+export const FETCH_FOCUS_GAP_MS = 60_000;
+
+/** Has `gapMs` passed since the last background fetch was STARTED? */
+export function fetchDue(
+  now: number,
+  lastAttempt: number | null,
+  gapMs: number
+): boolean {
+  return lastAttempt === null || now - lastAttempt >= gapMs;
+}
+
+export type PullOutcome =
+  | { kind: "pulled" }
+  | { kind: "up_to_date" }
+  | { kind: "diverged"; ahead: number; behind: number }
+  | { kind: "timeout" }
+  | { kind: "failed"; message: string };
+
+/**
+ * Run the fast-forward-only pull and say what happened.
+ *
+ * Both distinctions are read from the repository, not from git's prose:
+ * "pulled" versus "already up to date" is whether HEAD moved, and
+ * "diverged" is the ahead/behind count in a status taken after the
+ * failed pull (which has fetched by then). git has reworded its
+ * cannot-fast-forward message between versions, so matching it would
+ * break silently on an upgrade.
+ *
+ * `runSlow` carries the pull itself, which crosses the network.
+ */
+export async function executePull(
+  run: RunGit,
+  runSlow: RunGit
+): Promise<PullOutcome> {
+  const before = await run(verifyHeadArgs());
+  const res = await runSlow(pullArgs());
+  if (res.ok) {
+    const after = await run(verifyHeadArgs());
+    const moved =
+      !before.ok || !after.ok || before.stdout.trim() !== after.stdout.trim();
+    return { kind: moved ? "pulled" : "up_to_date" };
+  }
+  if (res.kind === "timeout") return { kind: "timeout" };
+  const status = await run(statusArgs());
+  if (status.ok) {
+    const parsed = parseStatus(status.stdout);
+    const ab = parsed.ok ? parsed.status.ab : null;
+    if (ab !== null && ab.ahead > 0 && ab.behind > 0) {
+      return { kind: "diverged", ahead: ab.ahead, behind: ab.behind };
+    }
+  }
+  return { kind: "failed", message: res.message };
+}
+
+/** The Notice for a pull's outcome. The one place this text is written. */
+export function pullNotice(
+  outcome: PullOutcome,
+  upstream: string | null
+): string {
+  const remote = upstream ?? "the upstream";
+  switch (outcome.kind) {
+    case "pulled":
+      return `Pulled from ${remote}`;
+    case "up_to_date":
+      return `Already up to date with ${remote}`;
+    case "diverged":
+      return (
+        `Pull stopped: this branch and ${remote} have both moved ` +
+        `(${outcome.ahead} to push, ${outcome.behind} to pull), so it cannot ` +
+        "fast-forward. Nothing was changed. Merge or rebase in a terminal."
+      );
+    case "timeout":
+      return "Pull timed out — it may still have completed; check in a terminal.";
+    case "failed":
+      return `Pull failed: ${outcome.message}`;
+  }
 }
 
 /** A queued click is valid only for the configuration it captured. */

@@ -30,8 +30,9 @@ repo-relative from there.
 An earlier version had a `repoPath` setting that could point the pane at a
 repo that was not an ancestor of the vault. It was removed: nobody used it,
 and the nested-repo behavior it claimed was actually being done by
-`rev-parse`, not by the setting. The plugin registers no settings tab and
-never reads a `data.json`.
+`rev-parse`, not by the setting. The settings tab the plugin has today
+(see *Pull, fetch and the automatic switches*) holds nothing about where
+the repository is, and a `repoPath` left in an old `data.json` is ignored.
 
 `configGeneration` / `reconfigure()` (`view.ts`) survive that removal as
 **dormant machinery**. `onOpen()` is the only `reconfigure()` caller, so the
@@ -97,7 +98,7 @@ rather than by accident.
 | Reset (**staged deletion**) | `git restore --source=HEAD --staged --worktree` | identical — never consults the vault |
 | Reset (**staged deletion, anything in the way**) | **refused** — no command runs | identical |
 | Reset (**untracked**) | `fileManager.trashFile()` | Electron `shell.trashItem()` |
-| Commit / push | repo-wide | identical |
+| Commit / pull / push | repo-wide | identical |
 | **Open** | `workspace.getLeaf("tab").openFile()` | Electron `shell.openPath()` |
 | **Remove** | `fileManager.trashFile()` | Electron `shell.trashItem()` |
 
@@ -1004,7 +1005,7 @@ plugin's business.
 | `stagePaths(paths)` | `git add` on those paths through the hardened runner. Never commits, never pushes. Resolves `{ ok, message }`. |
 | `reviewNumstat(paths)` | Resolves `{ additions, deletions, dirty }` for those paths, or `null` when there is no repository to ask. |
 | command `better-git:open-git` | Reveals the pane, opening it in a new tab if none exists. |
-| workspace event `better-git:commit` | Fired after a **successful** commit only, with no payload — listeners re-ask git for the truth. Not fired for a failed or timed-out commit, nor for push. |
+| workspace event `better-git:commit` | Fired after a **successful** commit only, with no payload — listeners re-ask git for the truth. Not fired for a failed or timed-out commit, nor for push, nor for a pull (clicked or automatic) that brings commits in. |
 
 All three methods resolve the repository exactly as the view does: probe
 the vault folder and take whatever root `git rev-parse --show-toplevel`
@@ -1071,16 +1072,139 @@ therefore reaches the pane through the git-dir `fs.watch` or the
 window-focus / visibilitychange backstop, never through `vault.on`. All
 of them feed one debounced scheduler (`RefreshScheduler`, `watcher.ts`).
 
-Every write — stage, unstage, reset, remove, commit, push — runs one at a
-time through a serial queue, and is never optimistic: after it finishes
-the pane re-reads git and re-renders the truth.
+Every write — stage, unstage, reset, remove, commit, fetch, pull, push —
+runs one at a time through a serial queue, and is never optimistic: after
+it finishes the pane re-reads git and re-renders the truth.
+
+## Pull, fetch and the automatic switches
+
+The header's upstream group shows `↑N` / `↓N`, then **Pull** and **Push**.
+Push is unchanged: a bare `git push`, enabled when there is something
+ahead. Everything below is about the other direction.
+
+### Pull only fast-forwards
+
+**No pull from this pane — clicked or automatic — can start a merge, start
+a rebase, or leave a conflict.** `pullArgs()` (`commands.ts`) is
+
+```
+git pull --ff-only --no-rebase --no-autostash
+```
+
+and each flag closes one way the user's own git config could turn a pull
+into something that conflicts:
+
+| Flag | Without it |
+|---|---|
+| `--ff-only` | a diverged branch is merged (or, with `pull.ff=false`, always merged) |
+| `--no-rebase` | `pull.rebase=true` can make the pull a rebase |
+| `--no-autostash` | `merge.autoStash=true` stashes uncommitted edits, fast-forwards, and re-applies the stash — and the re-apply can conflict |
+
+What that leaves is a fast-forward, which moves the branch to commits
+that already contain everything local. Git itself refuses it, changing
+nothing, in the two cases where it would lose something: an uncommitted
+edit to a file the incoming commits change, and an untracked file where
+they add one. `tests/sync.test.ts` runs each of these against the real
+git binary — including with `pull.rebase`, `pull.ff` and both autostash
+settings turned on — and asserts that `HEAD`, the working tree and the
+user's bytes are as they were, with no `MERGE_HEAD` or rebase directory.
+
+This differs on purpose from Push, whose benchmark is "exactly what your
+own `git push` would do". A plain `git pull` can leave the repository
+mid-merge, and the pane has no abort or continue control, so the user
+would be stranded in a state only a terminal can finish.
+
+**A diverged branch is reported, not resolved.** `executePull()`
+(`write.ts`) reads both of its distinctions from the repository rather
+than from git's prose: *pulled* versus *already up to date* is whether
+`HEAD` moved, and *diverged* is an ahead-and-behind count in a status
+taken after the failed pull. Git has reworded its cannot-fast-forward
+message between versions (the same trap as the unborn-`HEAD` text below),
+so the message is never matched. The Notice says both sides moved, that
+nothing was changed, and to merge or rebase in a terminal.
+
+**Pull is enabled whenever there is an upstream to pull from**, not only
+when `↓N` is showing (`pullState()`). The count is only as fresh as the
+last fetch, and someone who knows the remote just moved must be able to
+pull now. It is disabled with no upstream, and when the upstream branch
+is gone.
+
+### Background fetch
+
+While the pane is open and **Fetch in the background** is on (the
+default), `maybeSync()` (`view.ts`) runs a bare `git fetch`:
+
+- once the first status shows the branch has an upstream;
+- when the window regains focus, at most once a minute;
+- every five minutes otherwise.
+
+It is skipped when the branch has no upstream, when the window is hidden,
+and while a commit, pull or push is running. It goes through the same
+serial queue as every write. The gap is measured from when the last fetch
+**started**, so a failing fetch waits like any other rather than retrying
+at once.
+
+**A failed background fetch raises no Notice** — being offline is
+ordinary, and a Notice every five minutes is not. Instead the header
+shows `fetch failed`, with git's message in its tooltip, until a fetch
+succeeds; otherwise an unreachable remote would leave the pane reading
+"up to date" with nothing to say the count is stale.
+
+Fetch moves remote-tracking refs and nothing else. It is on by default
+for that reason. The reason to turn it off is credentials that ask for a
+touch or a passphrase on every use: the runner sets
+`GIT_TERMINAL_PROMPT=0`, which stops git's own prompt but not an SSH
+agent's or a credential helper's.
+
+### Automatic pull
+
+Off by default, and it acts only while background fetch is on — without a
+fetch there is nothing new to pull. After a successful background fetch,
+inside the same queued operation, the pane re-reads status and pulls only
+if `shouldAutoPull()` says so: an upstream, **behind and not ahead**, and
+no conflicted rows. A diverged branch is never auto-pulled; the header's
+`↑N ↓N` is the signal, and Pull explains when clicked.
+
+The status is re-read there, rather than taken from the pane, because
+the pane's cached status predates the fetch.
+
+When an automatic pull is refused (the uncommitted-edit and untracked-file
+cases above), it says so in a Notice prefixed `Auto-pull:` **once**, then
+retries quietly on each later fetch and speaks again only if the reason
+changes. A successful one says `Pulled from <upstream>`.
+
+One thing a fast-forward does do is rewrite files under a running
+Obsidian. Obsidian reloads a note changed on disk, so this is the same
+event as any other external edit — but it is why the switch is opt-in.
+
+### Automatic push
+
+Off by default. After a **successful commit made in the pane**,
+`runCommit()` calls the ordinary `runPush()` — same queue, same button
+state, same Notices — if `shouldAutoPush()` allows it: the branch has an
+upstream and that upstream still exists. With the upstream gone, a
+clicked Push recreates the remote branch; doing that unasked would be a
+surprise, so the automatic one does not.
+
+Commits made anywhere else — a terminal, an agent, another plugin — are
+not pushed. A push the remote rejects (it has commits you lack) fails
+with git's message exactly as a click would.
+
+### Only while the pane is open
+
+All of this lives on the view. With no Git pane open nothing fetches,
+pulls or pushes.
 
 ## What the plugin stores
 
-Nothing of its own beyond pane layout. It has no settings and writes no
-`data.json`. The two rail widths and whether the commit list is open are
-kept in `localStorage`, keyed by vault name (desktop `localStorage` is
-shared by every vault). Everything else is read from git on each refresh.
+Two things. The three switches above are in the plugin's `data.json`
+(`settings.ts`; `main.ts` loads and saves). The file is written the first
+time a switch is changed, so an install that never opens the settings tab
+has none, and `parseSettings()` honours only real booleans under the
+three known keys. The two rail widths and whether the commit list is open
+are kept in `localStorage`, keyed by vault name (desktop `localStorage`
+is shared by every vault). Everything else is read from git on each
+refresh.
 
 ## Boundaries
 
@@ -1088,7 +1212,8 @@ shared by every vault). Everything else is read from git on each refresh.
 `confirm.ts` and `host.ts` — for different reasons:
 
 - `main.ts` is the composition root (`Plugin` lifecycle,
-  `FileSystemAdapter`, `WorkspaceLeaf`) and the public runtime API.
+  `FileSystemAdapter`, `WorkspaceLeaf`), the settings tab, and the public
+  runtime API.
 - `view.ts` is the only file that touches the vault, workspace, or file
   manager **to act on user data** — the constraint that actually matters
   for write safety.
@@ -1097,8 +1222,8 @@ shared by every vault). Everything else is read from git on each refresh.
   runtime dependency.
 
 `runner.ts` is the only file that runs git. Decidable logic lives as pure
-functions in `menu.ts`, `groups.ts`, `review.ts`, `status.ts` and
-`write.ts`, and is table-tested without mocking the shell. The tests
+functions in `menu.ts`, `groups.ts`, `review.ts`, `settings.ts`,
+`status.ts` and `write.ts`, and is table-tested without mocking the shell. The tests
 replace `obsidian` with a stub (`tests/mocks/obsidian.ts`); view behavior
 beyond that is covered by manual testing.
 

@@ -1,7 +1,7 @@
 # Better Git
 
-See your vault's git changes as they happen. Stage, diff by word, commit, push,
-and browse history from a dedicated pane.
+See your vault's git changes as they happen. Stage, diff by word, commit, pull,
+push, and browse history from a dedicated pane.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/dwbutler/better-git/main/docs/screenshots/changes-dark.png">
@@ -15,7 +15,11 @@ vault — the vault itself, or a larger repository the vault sits inside:
 - uncommitted changes as a folder tree, staged and unstaged, refreshing live
   as files change;
 - diffs that mark the changed words inside a paragraph, not just the line;
-- a commit box, and a Push button for a branch with an upstream;
+- a commit box, and Pull and Push buttons for a branch with an upstream.
+  Pull only ever fast-forwards: if your branch and the upstream have both
+  moved, it changes nothing and says so, and you merge or rebase in a
+  terminal;
+- optionally, pulling and pushing by themselves (see [Settings](#settings));
 - commit history with each commit's files and diffs inline;
 - per-file Open, Reset and Remove. Reset and Remove ask first, and Remove
   sends the file to the trash (Obsidian's for files the vault indexes, the
@@ -50,16 +54,37 @@ the plugin under Settings → Community plugins.
   cannot do.
 - **`git` on your `PATH`**, and a vault inside a git repository. Without
   either, the pane says so.
-- Push uses the credentials your own `git push` would use. The plugin never
-  prompts for or stores credentials; if a push needs you to log in, do that
-  once in a terminal.
+- Fetch, Pull and Push use the credentials your own `git` would use. The
+  plugin never prompts for or stores credentials; if the remote needs you to
+  log in, do that once in a terminal.
+
+## Settings
+
+Under Settings → Community plugins → Better Git:
+
+- **Fetch in the background** (on by default). While the pane is open it
+  runs `git fetch` when it opens, when the window regains focus, and every
+  five minutes, so the ↓ count of commits to pull stays current. Fetching
+  changes none of your files. Turn it off if your credentials ask for a
+  touch or a passphrase on every use, or if you want no network activity
+  without a click.
+- **Pull automatically** (off by default). After a background fetch, the
+  pane fast-forwards your branch when it is only behind. It cannot cause a
+  merge conflict, because it never merges: if you have commits the upstream
+  lacks, or uncommitted edits to a file the new commits change, it pulls
+  nothing and tells you once.
+- **Push automatically** (off by default). Pushes after each commit you make
+  in the pane, when the branch has an upstream. Commits made elsewhere are
+  not pushed.
+
+All three act only while the Git pane is open.
 
 ## Your data
 
-Better Git has no settings and keeps no data of its own: git is the source of
-truth, and the pane re-reads it on every refresh. The only thing it remembers
-is the pane's layout (column widths, whether the commit list is open), in
-Obsidian's local storage.
+Git is the source of truth, and the pane re-reads it on every refresh. The
+plugin stores two things of its own: the three switches above, in its
+`data.json` (written only once you change one), and the pane's layout (column
+widths, whether the commit list is open), in Obsidian's local storage.
 
 ## For scripts
 
