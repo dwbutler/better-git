@@ -264,6 +264,35 @@ export function fetchArgs(): string[] {
   return ["fetch"];
 }
 
+/** The full ref HEAD points at (`refs/heads/main`); fails when detached. */
+export function headRefArgs(): string[] {
+  return ["symbolic-ref", "--quiet", "HEAD"];
+}
+
+/**
+ * Where a local branch's upstream actually lives: the remote's name and
+ * the ref's name ON that remote, NUL-separated. Asked of git rather than
+ * split out of `origin/main`, because remote names may contain slashes
+ * and the remote branch need not share the local one's name.
+ */
+export function upstreamTargetArgs(headRef: string): string[] {
+  return [
+    "for-each-ref",
+    "--format=%(upstream:remotename)%00%(upstream:remoteref)",
+    headRef
+  ];
+}
+
+/**
+ * Does `remoteRef` exist on `remote` right now? `--exit-code` makes "no
+ * such ref" exit 2, distinct from a remote that could not be reached.
+ * This asks the remote itself; the local tracking ref cannot answer,
+ * because it outlives a deleted remote branch until someone prunes.
+ */
+export function remoteRefExistsArgs(remote: string, remoteRef: string): string[] {
+  return ["ls-remote", "--exit-code", "--", remote, remoteRef];
+}
+
 /**
  * The second half of the pane's pull: after a fetch, move the branch to
  * its upstream, FAST-FORWARD ONLY. A fast-forward moves the branch to

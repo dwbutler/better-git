@@ -1206,13 +1206,28 @@ upstream and git does not already report it gone. With the upstream
 gone, a clicked Push recreates the remote branch; doing that unasked
 would be a surprise, so the automatic one does not.
 
-**That guard is only as good as what git knows.** The pane's fetch does
-not prune (deleting refs unasked is its own surprise), so after a branch
-is deleted on the remote — a merged pull request, typically — the
-tracking ref survives, status still reads `+0 -0`, and the next automatic
-push recreates the branch. It holds only for a clone with
-`fetch.prune=true` or one pruned by hand. Not yet fixed; the fix would be
-to ask the remote (`git ls-remote`) before an automatic push.
+**So the automatic push asks the remote first.** `shouldAutoPush()` only
+knows what git knows, and that is not enough: the pane's fetch does not
+prune (deleting refs unasked is its own surprise), so after a branch is
+deleted on the remote — a merged pull request, typically — the tracking
+ref survives and status still reads `+0 -0`. Inside the queued push,
+before `git push`, `upstreamOnRemote()` (`write.ts`) resolves where the
+upstream lives (`for-each-ref` with `%(upstream:remotename)` and
+`%(upstream:remoteref)`, not by splitting `origin/main`) and runs
+`git ls-remote --exit-code`. `autoPushRefusal()` turns the answer into
+what happens:
+
+| The remote says | Automatic push |
+|---|---|
+| the branch exists | pushes |
+| no such branch (exit 2) | **does not push**; a Notice says pushing would recreate it and to click Push if that is wanted |
+| could not be reached | pushes anyway — an unreachable remote cannot have a branch recreated on it, and the push's own failure is what shows git's real error |
+| HEAD is detached, or git cannot name the upstream's remote | does not push, and says so |
+
+This costs one extra round trip per automatic push. A clicked Push never
+asks. The check and the push are two commands, so a branch deleted in
+the instant between them is still recreated; that is the same accepted
+process-level race as the restore guard above.
 
 The gate reads the upstream, but the push itself is still the bare
 `git push`: where it goes is whatever `push.default` and

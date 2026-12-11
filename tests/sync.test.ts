@@ -22,13 +22,15 @@ import { parseStatus } from "../src/status";
 import {
   FETCH_FOCUS_GAP_MS,
   FETCH_INTERVAL_MS,
+  autoPushRefusal,
   executeFastForward,
   executePull,
   fetchDue,
   pullNotice,
   pullState,
   shouldAutoPull,
-  shouldAutoPush
+  shouldAutoPush,
+  upstreamOnRemote
 } from "../src/write";
 
 describe("parseSettings", () => {
@@ -558,5 +560,95 @@ describe("executeFastForward (real git) — the automatic pull's half, no networ
       kind: "pulled"
     });
     expect(readFileSync(join(local, "a.md"), "utf8")).toBe("two\n");
+  });
+});
+
+describe("upstreamOnRemote (real git) — the automatic push's last check", () => {
+  function presence(dir: string): ReturnType<typeof upstreamOnRemote> {
+    const runner = new GitRunner(dir);
+    return upstreamOnRemote(
+      (args) => runner.run(args),
+      (args) => runner.run(args)
+    );
+  }
+
+  /** `local` on a pushed branch `feat` that tracks `origin/feat`. */
+  function onFeature(): { local: string; other: string } {
+    const { local, other } = fixture();
+    git(local, "checkout", "-q", "--no-track", "-b", "feat");
+    commit(local, "b.md", "feature\n");
+    git(local, "push", "-q", "-u", "origin", "feat");
+    return { local, other };
+  }
+
+  it("a live upstream: exists", async () => {
+    const { local } = fixture();
+    expect(await presence(local)).toBe("exists");
+  });
+
+  it("deleted on the remote, NOT pruned here: status still says in sync, the remote says gone", async () => {
+    const { local, other } = onFeature();
+    git(other, "push", "-q", "origin", "--delete", "feat");
+    git(local, "fetch", "-q");
+
+    // What makes this a hazard: nothing local shows the branch is gone.
+    expect(await ab(local)).toEqual({ ahead: 0, behind: 0 });
+    expect(shouldAutoPush({ ...DEFAULT_SETTINGS, autoPush: true }, "origin/feat", await ab(local))).toBe(true);
+
+    expect(await presence(local)).toBe("gone");
+  });
+
+  it("the hazard is real: a bare push there recreates the branch", () => {
+    const { local, other } = onFeature();
+    git(other, "push", "-q", "origin", "--delete", "feat");
+    commit(local, "b.md", "more\n");
+    git(local, "push", "-q");
+    expect(git(other, "ls-remote", "origin", "refs/heads/feat")).not.toBe("");
+  });
+
+  it("a remote branch named differently from the local one is found by its remote name", async () => {
+    const { local } = fixture();
+    git(local, "checkout", "-q", "--no-track", "-b", "mine");
+    git(local, "push", "-q", "origin", "mine:theirs");
+    git(local, "branch", "-q", "--set-upstream-to=origin/theirs");
+    expect(await presence(local)).toBe("exists");
+  });
+
+  it("remote unreachable: unreachable, not gone", async () => {
+    const { local } = fixture();
+    git(local, "remote", "set-url", "origin", join(local, "..", "gone.git"));
+    expect(await presence(local)).toBe("unreachable");
+  });
+
+  it("detached HEAD: unknown", async () => {
+    const { local } = fixture();
+    git(local, "checkout", "-q", "--detach");
+    expect(await presence(local)).toBe("unknown");
+  });
+
+  it("a branch with no upstream: unknown", async () => {
+    const { local } = fixture();
+    git(local, "checkout", "-q", "--no-track", "-b", "solo");
+    expect(await presence(local)).toBe("unknown");
+  });
+});
+
+describe("autoPushRefusal", () => {
+  it("pushes when the branch exists", () => {
+    expect(autoPushRefusal("exists", "origin/main")).toBeNull();
+  });
+
+  it("pushes when the remote is unreachable, so the push reports git's error", () => {
+    expect(autoPushRefusal("unreachable", "origin/main")).toBeNull();
+  });
+
+  it("refuses a gone branch, naming it and the way to recreate it", () => {
+    const text = autoPushRefusal("gone", "origin/feat");
+    expect(text).toContain("origin/feat no longer exists on the remote");
+    expect(text).toContain("Click Push");
+  });
+
+  it("refuses when it cannot tell where the upstream lives", () => {
+    expect(autoPushRefusal("unknown", "origin/feat")).toContain("Not pushed");
   });
 });

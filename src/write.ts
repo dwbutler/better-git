@@ -1,6 +1,8 @@
 import {
   fastForwardArgs,
   fetchArgs,
+  headRefArgs,
+  remoteRefExistsArgs,
   rmCachedArgs,
   rmCachedPathsArgs,
   stageArgs,
@@ -8,6 +10,7 @@ import {
   statusArgs,
   unstageArgs,
   unstagePathsArgs,
+  upstreamTargetArgs,
   verifyHeadArgs
 } from "./commands";
 import { GitResult, isUnbornHeadMessage } from "./runner";
@@ -167,6 +170,10 @@ export function pullState(
  * that exists: with none there is nowhere to push, and with the remote
  * branch gone a push would recreate it — fine when the user clicks Push,
  * too surprising to do unasked.
+ *
+ * This is the cheap first gate, on what git already knows. It cannot see
+ * a branch deleted on the remote but not yet pruned here; `upstreamOnRemote`
+ * below asks the remote for that, just before the push.
  */
 export function shouldAutoPush(
   settings: BetterGitSettings,
@@ -174,6 +181,69 @@ export function shouldAutoPush(
   ab: { ahead: number; behind: number } | null
 ): boolean {
   return settings.autoPush && upstream !== null && ab !== null;
+}
+
+export type UpstreamPresence =
+  /** The remote has the branch. */
+  | "exists"
+  /** The remote answered and has no such branch. */
+  | "gone"
+  /** The remote could not be asked (offline, auth). */
+  | "unreachable"
+  /** No branch, or no upstream git can name — nothing to ask about. */
+  | "unknown";
+
+/**
+ * Ask the REMOTE whether the current branch's upstream still exists.
+ *
+ * The local tracking ref is no evidence: the pane's fetch does not
+ * prune, so after a branch is deleted on the remote — a merged pull
+ * request, typically — status goes on reading `+0 -0` and a push would
+ * quietly recreate the branch. `runSlow` carries the one network call.
+ */
+export async function upstreamOnRemote(
+  run: RunGit,
+  runSlow: RunGit
+): Promise<UpstreamPresence> {
+  const head = await run(headRefArgs());
+  if (!head.ok) return "unknown";
+  const headRef = head.stdout.trim();
+  if (headRef.length === 0) return "unknown";
+  const target = await run(upstreamTargetArgs(headRef));
+  if (!target.ok) return "unknown";
+  const [remote, remoteRef] = target.stdout.replace(/\n$/, "").split("\0");
+  if (!remote || !remoteRef) return "unknown";
+  const res = await runSlow(remoteRefExistsArgs(remote, remoteRef));
+  if (res.ok) return "exists";
+  return res.kind === "failed" && res.exitCode === 2 ? "gone" : "unreachable";
+}
+
+/**
+ * What an automatic push does with that answer. Only `exists` and
+ * `unreachable` push: an unreachable remote cannot have a branch
+ * recreated on it, and letting the push run is what shows the user
+ * git's real error. The other two say why nothing was pushed.
+ */
+export function autoPushRefusal(
+  presence: UpstreamPresence,
+  upstream: string | null
+): string | null {
+  const remote = upstream ?? "the upstream";
+  switch (presence) {
+    case "exists":
+    case "unreachable":
+      return null;
+    case "gone":
+      return (
+        `Not pushed: ${remote} no longer exists on the remote, and pushing ` +
+        "would recreate it. Click Push if that is what you want."
+      );
+    case "unknown":
+      return (
+        `Not pushed: could not work out where ${remote} lives on the ` +
+        "remote. Click Push to push anyway."
+      );
+  }
 }
 
 /**

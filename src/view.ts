@@ -120,6 +120,7 @@ import {
   executeGitPathsWrite,
   executeFastForward,
   executeGitWrite,
+  autoPushRefusal,
   executePull,
   fetchDue,
   pullNotice,
@@ -127,7 +128,8 @@ import {
   pushState,
   resetKind,
   shouldAutoPull,
-  shouldAutoPush
+  shouldAutoPush,
+  upstreamOnRemote
 } from "./write";
 
 export const GIT_VIEW_TYPE = "better-git";
@@ -3312,13 +3314,19 @@ export class GitView extends ItemView {
             this.status?.ab ?? null
           )
         ) {
-          this.runPush();
+          this.runPush(true);
         }
       }
     });
   }
 
-  private runPush(): void {
+  /**
+   * `auto` is the push that follows a commit with nobody clicking. It
+   * differs in exactly one way: it first asks the remote whether the
+   * upstream branch still exists, and stops if not. A clicked Push never
+   * asks — recreating the branch is what that click means.
+   */
+  private runPush(auto = false): void {
     const runner = this.runner;
     const generation = this.configGeneration;
     if (!runner || this.busyAction !== null) return;
@@ -3340,6 +3348,19 @@ export class GitView extends ItemView {
           generation,
           () => this.configGeneration,
           async () => {
+            if (auto) {
+              const refusal = autoPushRefusal(
+                await upstreamOnRemote(
+                  (args) => runner.run(args),
+                  (args) => runner.run(args, [0], SLOW_TIMEOUT_MS)
+                ),
+                upstream ?? null
+              );
+              if (refusal !== null) {
+                new Notice(refusal);
+                return;
+              }
+            }
             // Own budget: a push moves packs over a network; the read
             // timeout would kill a legitimately slow one mid-transfer.
             const res = await runner.run(pushArgs(), [0], SLOW_TIMEOUT_MS);
