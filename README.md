@@ -103,6 +103,11 @@ remove a worktree the vault links to. Either way, Obsidian keeps the old code
 until you reload the plugin:
 `cd /absolute/path/to/vault && obsidian plugin:reload id=better-git`.
 
+While the vault is linked, turn off BRAT or community-plugin updates for
+Better Git there: an update would write through the links into your checkout.
+And if your vault's repository tracks `.obsidian/plugins/better-git/`, don't
+commit the links: they are absolute paths on this machine.
+
 Requires Node 20 or newer. Vitest declares `^20 || ^22 || >=24`, so an
 odd-numbered, non-LTS Node (21, 23) will refuse to run the tests even though
 the build works on it. Any current LTS release works.

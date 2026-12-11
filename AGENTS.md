@@ -39,7 +39,10 @@ links are per file, never the whole plugin directory (a symlinked plugin
 directory is refused: it would put `.git` and `src/` in the vault and strand
 `data.json`). A worktree the vault links to must not be removed until the
 vault is deployed from somewhere else; the deploy warns when it links to one.
-Either mode replaces what the other left. A running Obsidian keeps the old
+While linked, nothing else may update the plugin in that vault (BRAT,
+community updates): it would write through the links into the checkout.
+Either mode replaces what the other left. A checkout that IS the vault's
+plugin directory is refused: there is nothing to deploy. A running Obsidian keeps the old
 bundle until you reload it:
 
 ```sh

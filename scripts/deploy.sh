@@ -144,6 +144,15 @@ done
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
 
+# A checkout cloned straight into the plugin directory is already deployed:
+# symlink mode would replace each file with a link to itself, and copy mode
+# would copy each onto itself. Compare physical paths so a symlinked parent
+# on either side cannot hide the match.
+if [[ -d "$target" && "$(cd "$target" && pwd -P)" == "$(cd "$repo_root" && pwd -P)" ]]; then
+  die "this checkout is the vault's plugin directory ($target); there is nothing
+to deploy. Build here and reload the plugin instead."
+fi
+
 if [[ "${BETTER_GIT_SKIP_BUILD:-}" == "1" ]]; then
   echo "deploy: BETTER_GIT_SKIP_BUILD=1 — not building, using what is in $repo_root"
 else
@@ -168,12 +177,15 @@ if git -C "$repo_root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     source_desc="detached HEAD @ $sha"
   fi
   if [[ -n "$(git -C "$repo_root" status --porcelain --untracked-files=no 2>/dev/null)" ]]; then
-    source_desc="$source_desc, with uncommitted changes"
+    source_desc="$source_desc, with uncommitted changes to tracked files"
   fi
   source_desc="$source_desc ($repo_root)"
 
-  git_dir="$(git -C "$repo_root" rev-parse --absolute-git-dir 2>/dev/null || true)"
-  common_dir="$(cd "$repo_root" && git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  # A linked worktree has its own git dir but shares the main checkout's
+  # common dir. Both may print relative to $repo_root (older git), so resolve
+  # each from there to a physical path before comparing.
+  git_dir="$(cd "$repo_root" && d="$(git rev-parse --git-dir 2>/dev/null)" && cd "$d" && pwd -P || true)"
+  common_dir="$(cd "$repo_root" && d="$(git rev-parse --git-common-dir 2>/dev/null)" && cd "$d" && pwd -P || true)"
   if [[ -n "$git_dir" && -n "$common_dir" && "$git_dir" != "$common_dir" ]]; then
     in_worktree=1
   fi
@@ -212,8 +224,12 @@ if [[ "$mode" == "symlink" ]]; then
 
 The vault now runs whatever this checkout last built. After each rebuild here
 (npm run build), reload the plugin to pick it up. Switching branches in this
-checkout changes styles.css at once (it is tracked) but main.js only at the
-next build, so rebuild after a checkout.
+checkout changes manifest.json and styles.css at once (they are tracked) but
+main.js only at the next build, so rebuild after a checkout.
+
+While linked, keep anything else from updating Better Git in this vault (BRAT,
+Obsidian's community plugin updates): an update would write through the links
+into this checkout. Deploy with --mode=copy before turning updates back on.
 LINKED
   if [[ "$in_worktree" == "1" ]]; then
     cat <<WORKTREE

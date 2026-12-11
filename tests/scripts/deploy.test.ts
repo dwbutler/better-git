@@ -147,6 +147,27 @@ describe("deploy.sh refusals", { timeout: SCRIPT_TIMEOUT_MS }, () => {
     const run = deploy(vault, "--mode");
     expect(run.status).not.toBe(0);
     expect(run.stderr).toContain("--mode needs a value");
+    expect(existsSync(pluginDir())).toBe(false);
+  });
+
+  it("refuses, in either mode, a checkout that is the vault's plugin directory", () => {
+    // The usual sample-plugin setup: the repo cloned into the plugin folder.
+    const inVault = pluginDir();
+    mkdirSync(join(inVault, "scripts"), { recursive: true });
+    copyFileSync(SOURCE, join(inVault, "scripts", "deploy.sh"));
+    for (const asset of ASSETS) {
+      writeFileSync(join(inVault, asset), `in-place ${asset}\n`);
+    }
+
+    for (const mode of ["--mode=symlink", "--mode=copy"]) {
+      const run = deployFrom(inVault, mode, vault);
+      expect(run.status, mode).not.toBe(0);
+      expect(run.stderr).toContain("this checkout is the vault's plugin directory");
+      for (const asset of ASSETS) {
+        expect(lstatSync(join(inVault, asset)).isSymbolicLink()).toBe(false);
+        expect(readFileSync(join(inVault, asset), "utf8")).toBe(`in-place ${asset}\n`);
+      }
+    }
   });
 
   it("refuses a symlinked plugin directory in symlink mode too", () => {
@@ -339,6 +360,27 @@ describe("deploy.sh names what it deployed", { timeout: SCRIPT_TIMEOUT_MS }, () 
     writeFileSync(join(repo, "manifest.json"), "edited\n");
     const dirty = deploy(vault);
     expect(dirty.stdout).toContain("with uncommitted changes");
+  });
+
+  it("names a detached HEAD", () => {
+    commitRepoOn("main");
+    git(repo, "checkout", "-q", "--detach");
+    const run = deploy(vault);
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).toMatch(/from detached HEAD @ [0-9a-f]{7,} \(/);
+  });
+
+  it("detects a linked worktree reached through a symlinked path", () => {
+    commitRepoOn("main");
+    const worktree = join(root, "wt");
+    git(repo, "worktree", "add", "-q", "-b", "feature-z", worktree);
+    const alias = join(root, "wt-alias");
+    symlinkSync(worktree, alias);
+
+    const run = deployFrom(alias, "--mode=symlink", vault);
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).toContain("linked worktree");
   });
 
   it("deploys a branch from its own worktree and warns that removing it breaks the links", () => {
