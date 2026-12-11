@@ -94,11 +94,12 @@ import {
   probeVerdictFor,
   probeVerdictFromSet,
   refusalNotice,
+  resetCollides,
+  resetRecreatesFile,
   respellFromEntries,
   restoreTouchedPaths,
   rowMenuItems,
-  rowOpenable,
-  stagedDeletionCollides
+  rowOpenable
 } from "./menu";
 import { applyPrefill } from "./review";
 import {
@@ -187,9 +188,9 @@ export class GitView extends ItemView {
   private repoRoot: string | null = null;
   private status: GitStatus | null = null;
   /**
-   * Staged-deletion paths whose file has been RECREATED in the working
-   * tree — the second source `stagedDeletionCollides` reads. Refreshed
-   * alongside `status` by `probeStagedDeletions()`, because an IGNORED
+   * Deleted paths (staged or unstaged) with something untracked in the
+   * way of their restore — the second source `resetCollides` reads.
+   * Refreshed alongside `status` by `probeDeletions()`, because an IGNORED
    * recreation produces no `?` row for `status` to carry and git's
    * ignore reporting cannot be made path-addressable (see
    * `worktreeCollisionProbeArgs`).
@@ -200,7 +201,7 @@ export class GitView extends ItemView {
    * A path whose probe FAILED is in this set: membership means "do not
    * offer Reset", covering both "collided" and "could not tell". This
    * field shapes the menu only; it is NOT what authorises the destructive
-   * command — see `runRestoreStagedDeletion`.
+   * command — see `refuseUnlessClear`.
    */
   private recreatedPaths: ReadonlySet<string> | null = null;
   private repoError: { kind: GitErrorKind; message: string } | null = null;
@@ -708,23 +709,23 @@ export class GitView extends ItemView {
     this.repoError = null;
     this.status = parsed.status;
 
-    // The staged-deletion collision probe. Runs HERE, inside the
+    // The deletion collision probe. Runs HERE, inside the
     // refresh, so the three check-sites stay SYNCHRONOUS:
     // `showRowMenu` returns a boolean the keyboard entrance uses to
     // decide whether it consumed the key, and the confirm callback has
     // nowhere to await. An async probe at those points would also open
     // a fresh race rather than close one.
     //
-    // It costs NOTHING at all when the status has no staged deletion,
-    // which is almost every status. When it has some, it is ONE
+    // It costs NOTHING at all when the status has no deletion, staged or
+    // unstaged, which is almost every status. When it has some, it is ONE
     // `ls-files` per CHUNK of the deduplicated pathspec list, not one
     // per row: every row's leaf and ancestors go into a single set and
     // `chunkPathspecs` splits it only when it exceeds the argv budget,
-    // so the ordinary case is a single spawn (`probeStagedDeletions`).
+    // so the ordinary case is a single spawn (`probeDeletions`).
     // An earlier version of this comment said "one `ls-files` PER
     // STAGED DELETION" — that was the old per-row loop, which the
     // batching replaced.
-    const recreated = await this.probeStagedDeletions(parsed.status);
+    const recreated = await this.probeDeletions(parsed.status);
     // Same generation guard as the status read above: the probe awaited,
     // so a reconfigure() may have superseded this configuration while it
     // ran, and a stale answer here is a stale SAFETY answer.
@@ -753,8 +754,8 @@ export class GitView extends ItemView {
   }
 
   /**
-   * Which staged-deletion paths have something in the way of their
-   * restore — at the path itself, or at any ANCESTOR the restore would
+   * Which deleted paths, staged or unstaged, have something in the way
+   * of their restore — at the path itself, or at any ANCESTOR the restore would
    * write. The `.gitignore`d case is the fact `status` structurally
    * cannot carry; the ancestor case is the one `status` reports
    * plainly and an older comparison still missed.
@@ -785,7 +786,7 @@ export class GitView extends ItemView {
    * A FAILED PROBE JOINS THE SET. It used to `continue` — contributing
    * nothing — and downstream that was INDISTINGUISHABLE from "probed
    * successfully, found nothing", i.e. an unknown answer reading as
-   * safe. The set feeds `stagedDeletionCollides`, whose only consequence
+   * safe. The set feeds `resetCollides`, whose only consequence
    * is "withhold the item", so a third `"unknown"` state here would buy
    * nothing the menu could act on differently: the menu's correct
    * response to "we do not know" is identical to its response to "yes,
@@ -798,20 +799,26 @@ export class GitView extends ItemView {
    * apart so the Notice can name the user's actual remedy. This field
    * only ever shapes a menu, and a menu has one way to say no.
    *
-   * The cost is a staged deletion's Reset item withheld while git is
+   * The cost is a deleted row's Reset item withheld while git is
    * misbehaving. That is the conservative direction, and the pane is
    * already unusable in that state for other reasons. With the batched
    * call one failed chunk withholds the item for EVERY row, for the same
    * reason: a partial answer is per-row indistinguishable from "asked
    * and found nothing".
    */
-  private async probeStagedDeletions(
+  private async probeDeletions(
     status: GitStatus
   ): Promise<ReadonlySet<string>> {
     const found = new Set<string>();
     const runner = this.runner;
     if (!runner) return found;
-    const rows = status.staged.filter((c) => c.kind === "deleted");
+    // BOTH AREAS. The unstaged deletion's `checkout --` writes the same
+    // paths with the same force as the staged one's restore (issue #1).
+    // A staged `A`/`M` row on the same path as an unstaged deletion reads
+    // its answer from that deletion's entry here (`resetCollides`).
+    const rows = [...status.staged, ...status.unstaged].filter(
+      (c) => c.kind === "deleted"
+    );
     if (rows.length === 0) return found;
 
     // ONE git call for the whole set, chunked. Each row contributes
@@ -2229,8 +2236,8 @@ export class GitView extends ItemView {
    * the last one, until it gained Reset.
    *
    * ONE ROW STILL PRODUCES AN EMPTY LIST, and it is not a row *kind*:
-   * a staged deletion whose path has been RECREATED in the working
-   * tree. Restoring it would overwrite the new file with HEAD's content
+   * a deletion, staged or unstaged, with something untracked at its path
+   * or at a parent folder. Restoring it would overwrite or delete that
    * and send nothing to any trash, so the item is withheld and the menu
    * does not open — an empty popup would be worse, and a modal
    * explaining why the only item cannot be used would be worse still.
@@ -2243,7 +2250,7 @@ export class GitView extends ItemView {
    * when the recreated path is `.gitignore`d, git emits the
    * staged-deletion row and no `?` row at all, so the status model is
    * silent about a collision that is really there. That second source
-   * is filled by `probeStagedDeletions()` during the refresh — which is
+   * is filled by `probeDeletions()` during the refresh — which is
    * why this method can stay synchronous and still be right.
    */
   private showRowMenu(
@@ -2619,10 +2626,10 @@ export class GitView extends ItemView {
       // hand-wrote a TRUNCATED copy that dropped the "Move it aside
       // first" remedy — the drift the helper was written to prevent, in
       // the same commit that added the helper. These two sites know the
-      // verdict is `"collided"` by construction: `stagedDeletionCollides`
+      // verdict is `"collided"` by construction: `resetCollides`
       // is exactly the cached reading of "git reports something at this
       // path".
-      if (stagedDeletionCollides(change, this.status, this.recreatedPaths)) {
+      if (resetCollides(change, this.status, this.recreatedPaths)) {
         const message = refusalNotice(change.path, "collided");
         if (message !== null) new Notice(message);
         return;
@@ -2641,7 +2648,7 @@ export class GitView extends ItemView {
         // this callback async would only move an early check slightly
         // later; it would not close the window, because the write still
         // waits in the queue afterwards. The modal contract stays sync.
-        if (stagedDeletionCollides(change, this.status, this.recreatedPaths)) {
+        if (resetCollides(change, this.status, this.recreatedPaths)) {
           const message = refusalNotice(change.path, "collided");
           if (message !== null) new Notice(message);
           return;
@@ -2659,8 +2666,26 @@ export class GitView extends ItemView {
     // dialog still gets trashed by whatever works then. Asked of the
     // ENTRY, not the narrowed file, so the wording matches the branch
     // runTrash will actually take.
+    //
+    // A Reset that brings back a missing file — an UNSTAGED deletion, or
+    // a staged row whose working file was deleted (`AD`) — gets the same
+    // cached refusals as the staged deletion above, at click time and
+    // again at confirm time (issue #1). `resetCollides` is false for
+    // every other row, so this costs them nothing. Neither check is the
+    // guard; `runReset` runs the live one inside the queued write.
+    const collided = (): boolean => {
+      if (item.action !== "reset") return false;
+      if (!resetCollides(change, this.status, this.recreatedPaths)) {
+        return false;
+      }
+      const message = refusalNotice(change.path, "collided");
+      if (message !== null) new Notice(message);
+      return true;
+    };
+    if (collided()) return;
     const indexed = this.indexedEntryAt(change.path) !== null;
     new ConfirmModal(this.app, confirmCopy(item.action, change, indexed), () => {
+      if (collided()) return;
       if (item.action === "remove" || resetKind(change) === "trash") {
         this.runTrash(item.action === "remove" ? "Remove" : "Reset", change);
       } else {
@@ -2708,7 +2733,22 @@ export class GitView extends ItemView {
       });
   }
 
-  /** Reset a tracked row: restore the file from the index. */
+  /**
+   * Reset a tracked row: restore the file from the index.
+   *
+   * When that brings back a MISSING file — an unstaged deletion, or a
+   * staged row whose working file was deleted (`AD`) — `checkout --`
+   * writes paths the row does not own: the leaf, and any parent folder
+   * it has to create, unlinking whatever untracked file or folder is in
+   * the way (issue #1). So that case runs the same live check as the
+   * staged deletion's restore (`refuseUnlessClear`), inside the queued
+   * write, immediately before the command. Every other row restores a
+   * file that is already there, and runs exactly as before.
+   *
+   * `this.status` is read HERE, at execution time, so the choice uses
+   * the latest refresh rather than the one the menu was built from. A
+   * deleted row is checked whatever the status says.
+   */
   private runReset(change: FileChange): void {
     const runner = this.runner;
     const generation = this.configGeneration;
@@ -2718,6 +2758,12 @@ export class GitView extends ItemView {
         generation,
         () => this.configGeneration,
         async () => {
+          if (
+            resetRecreatesFile(change, this.status) &&
+            (await this.refuseUnlessClear(change, runner))
+          ) {
+            return;
+          }
           const res = await runner.run(resetArgs(change.path));
           if (!res.ok) new Notice(`Reset failed: ${res.message}`);
           this.scheduler.trigger();
@@ -2802,23 +2848,7 @@ export class GitView extends ItemView {
         generation,
         () => this.configGeneration,
         async () => {
-          const { verdict, blocking, role } = await this.collisionVerdictFor(
-            change,
-            runner
-          );
-          if (verdict !== "clear") {
-            const message = refusalNotice(
-              change.path,
-              verdict,
-              blocking,
-              role
-            );
-            if (message !== null) new Notice(message);
-            // Refresh anyway: the pane's cached view of this row is, by
-            // definition, out of date with what the probe just saw.
-            this.scheduler.trigger();
-            return;
-          }
+          if (await this.refuseUnlessClear(change, runner)) return;
           const res = await runner.run(
             restoreStagedDeletionArgs(change.path)
           );
@@ -2829,6 +2859,31 @@ export class GitView extends ItemView {
           new Notice("Git write cancelled because the repository changed.")
       )
     );
+  }
+
+  /**
+   * THE LIVE CHECK, shared by both restores that can bring back a missing
+   * file: `runRestoreStagedDeletion` and `runReset`. Runs inside the
+   * queued write, immediately before the destructive command, and
+   * returns true when it REFUSED — after raising the Notice that names
+   * what is in the way and scheduling a refresh, since the pane's cached
+   * view of this row is by definition out of date with what the probe
+   * just saw. One function so the two callers cannot drift apart on the
+   * verdict, the wording, or the refresh.
+   */
+  private async refuseUnlessClear(
+    change: FileChange,
+    runner: GitRunner
+  ): Promise<boolean> {
+    const { verdict, blocking, role } = await this.collisionVerdictFor(
+      change,
+      runner
+    );
+    if (verdict === "clear") return false;
+    const message = refusalNotice(change.path, verdict, blocking, role);
+    if (message !== null) new Notice(message);
+    this.scheduler.trigger();
+    return true;
   }
 
   /**

@@ -53,6 +53,9 @@ const REMOVE: RowMenuItem = {
  *   discard; resolving the conflict is the only safe path through.
  * - deleted, unstaged: reset only — nothing to open, nothing left to
  *   remove. `checkout --` restores the file from the index.
+ * - deleted, either area: NOTHING when something untracked sits where
+ *   the restore must write (`resetCollides`). The same collision takes
+ *   Reset off a staged row whose working file was deleted (`AD`).
  * - deleted, staged: reset only, for the same reason and with the same
  *   meaning — nothing to open, nothing left to remove, and Reset
  *   undeletes. This row USED to offer nothing, because
@@ -74,11 +77,11 @@ export function rowMenuItems(
 ): RowMenuItem[] {
   if (change.kind === "conflicted") return [OPEN];
   if (change.kind === "deleted") {
-    // The COLLIDED staged deletion offers nothing. Its only item would be
-    // a Reset that overwrites the recreated file with HEAD's content,
-    // unrecoverably — so the item is withheld rather than offered behind
-    // a modal that would have to talk the user out of the thing it just
-    // offered.
+    // A COLLIDED deletion, staged or unstaged, offers nothing. Its only
+    // item would be a Reset that overwrites whatever now sits at the path
+    // or at a parent folder, unrecoverably — so the item is withheld
+    // rather than offered behind a modal that would have to talk the user
+    // out of the thing it just offered.
     //
     // `recreatedPaths` is the SECOND source the collision is read from:
     // an ignored recreation emits no `?` row at all, so `status` alone
@@ -86,12 +89,15 @@ export function rowMenuItems(
     // yet, which leaves the `status` source in charge — the guard never
     // loosens below what that source alone catches.
     //
-    // This is the `showRowMenu` empty-list branch's first live caller
-    // since the plain staged deletion stopped using it; the branch was
-    // kept as a contract and is now load-bearing again.
-    if (stagedDeletionCollides(change, status, recreatedPaths)) return [];
+    // This is the `showRowMenu` empty-list branch's live caller; the
+    // branch was kept as a contract and is load-bearing here.
+    if (resetCollides(change, status, recreatedPaths)) return [];
     return [RESET];
   }
+  // A staged row whose working file was deleted (`AD`) resets through the
+  // same `checkout --` as the deleted row beside it, so it loses Reset on
+  // the same collision. Open and Remove are unaffected.
+  if (resetCollides(change, status, recreatedPaths)) return [OPEN, REMOVE];
   return [OPEN, RESET, REMOVE];
 }
 
@@ -112,12 +118,15 @@ export function isStagedDeletion(change: FileChange): boolean {
 }
 
 /**
- * Has the staged-deletion's path been RECREATED in the working tree?
+ * Is something untracked in the way of a Reset that brings a missing
+ * file back — at the path itself, or at a parent folder the restore has
+ * to create? (`resetRecreatesFile` says which Resets do that.)
  *
- * This is the one case where `restoreStagedDeletionArgs` is destructive
- * and unrecoverably so. `git rm a.txt` then writing a new `a.txt` is an
- * ordinary sequence — delete a file, then start it again — and git
- * reports it as TWO rows for one path:
+ * The staged deletion is where this was first found, and its restore
+ * (`restoreStagedDeletionArgs`) is the worked example below. `git rm
+ * a.txt` then writing a new `a.txt` is an ordinary sequence — delete a
+ * file, then start it again — and git reports it as TWO rows for one
+ * path:
  *
  *     D  a.txt      <- 1 D. ... a.txt   -> status.staged
  *     ?? a.txt      <- ? a.txt          -> status.untracked
@@ -165,15 +174,16 @@ export function isStagedDeletion(change: FileChange): boolean {
  * call, so the plain case stays correct even when the probe has not run
  * yet or was never wired — the guard degrades toward REFUSING, never
  * toward restoring. (A probe that FAILED is handled at its source:
- * `probeStagedDeletions` puts that path into `recreatedPaths` rather
+ * `probeDeletions` puts that path into `recreatedPaths` rather
  * than dropping it, so "we could not tell" arrives here as a
  * collision rather than as silence.)
  *
  * NEITHER SOURCE IS THE GUARD. Both are cached, both are read before the
  * write is enqueued, and a file recreated after the last refresh is
  * invisible to both. The check that AUTHORISES the destructive command
- * runs live inside the queued write — `runRestoreStagedDeletion` in
- * view.ts. This predicate shapes the menu; that one decides.
+ * runs live inside the queued write — `refuseUnlessClear` in view.ts,
+ * called by both `runRestoreStagedDeletion` and `runReset`. This
+ * predicate shapes the menu; that one decides.
  *
  * `recreatedPaths` is a plain set of paths and not a `GitStatus`,
  * because what the probe learns is exactly "these paths have a file in
@@ -188,33 +198,30 @@ export function isStagedDeletion(change: FileChange): boolean {
  * unlink it. See `restoreTouchedPaths` for why the command writes more
  * than its argument.
  *
- * Non-staged-deletion rows are always false — and that is a SCOPE
- * boundary, not a safety claim about them. This predicate is scoped to
- * the one mechanism it guards,
- * `git restore --source=HEAD --staged --worktree`, and to no other write
- * path.
+ * EVERY RESET THAT RECREATES A MISSING FILE, ONE RULE
+ * (`resetRecreatesFile`). The `checkout -- notes/a.md` that resets an
+ * unstaged deletion has the IDENTICAL clobber, measured against git
+ * 2.54.0 and 2.56.1: `checkout` creates missing ancestors with force
+ * exactly as `restore --worktree` does, so an untracked file at `notes`
+ * is unlinked, and a folder sitting where `notes/a.md` goes is removed
+ * with everything in it — unrecoverably, with no trash either way. It
+ * once returned false here and ran unguarded (issue #1). So does the
+ * Reset of a STAGED row (`A`, `M`, `R`) whose working file has since
+ * been deleted (`AD notes/a.md`): it runs the same `checkout --` and
+ * brings the file back the same way. All of these write the same set
+ * of paths (`restoreTouchedPaths`), so one predicate and one
+ * execution-time check cover them.
  *
- * **It is NOT that the other resets are safe.** The unstaged-deletion
- * reset (`checkout -- notes/a.md`) has the IDENTICAL parent-clobber,
- * measured 2026-09-18 against git 2.54.0: `checkout` creates missing
- * ancestors with force exactly as `restore --worktree` does, so an
- * untracked file at `notes` is unlinked, unrecoverably and with no trash.
- * It returns false here and runs unguarded.
- *
- * It is a known gap, not yet fixed, and tracked as issue #1
- * (https://github.com/dwbutler/better-git/issues/1). Widening this
- * predicate to cover it would silently change a different write path, so
- * it is left for that fix; `restoreTouchedPaths` and `collidesWithProbe`
- * are shaped so the same ancestor check can be reused there without
- * re-deriving it. Read a `false` from this function as "not my
- * mechanism", never as "checked and clear".
+ * Every other row is false: its own file is at the path, so its
+ * ancestors are folders already, and replacing that file is exactly
+ * what its Reset is for (the "Discard changes?" modal says so).
  */
-export function stagedDeletionCollides(
+export function resetCollides(
   change: FileChange,
   status: GitStatus | null,
   recreatedPaths: ReadonlySet<string> | null = null
 ): boolean {
-  if (!isStagedDeletion(change)) return false;
+  if (!resetRecreatesFile(change, status)) return false;
   if (recreatedPaths !== null && recreatedPaths.has(change.path)) return true;
   if (status === null) return false;
   // EVERY PATH THE RESTORE WRITES, not only the leaf. An untracked row at
@@ -226,6 +233,35 @@ export function stagedDeletionCollides(
   // about to destroy.
   const touched = restoreTouchedPaths(change.path);
   return status.untracked.some((u) => touched.includes(u.path));
+}
+
+/**
+ * Does this row's Reset bring back a file that is MISSING from the
+ * working tree? That is the case in which the restore writes paths the
+ * row does not own — the leaf, and any ancestor folder it has to create
+ * — and so the case the collision guard exists for.
+ *
+ * - A deleted row, staged or unstaged: always.
+ * - Any other tracked row whose path ALSO carries an unstaged deletion
+ *   (`AD`, `MD`, `RD`): its Reset is `checkout --` from the index, which
+ *   recreates the deleted file just as the deleted row's own Reset would.
+ * - Untracked and conflicted rows: never. Untracked resets go to the
+ *   trash and conflicted rows offer no Reset.
+ *
+ * With no status the second case cannot be seen and reads false; the
+ * deleted row itself is still guarded, which is the one that shows the
+ * deletion.
+ */
+export function resetRecreatesFile(
+  change: FileChange,
+  status: GitStatus | null
+): boolean {
+  if (change.kind === "deleted") return true;
+  if (change.kind === "untracked" || change.kind === "conflicted") return false;
+  if (status === null) return false;
+  return status.unstaged.some(
+    (u) => u.kind === "deleted" && u.path === change.path
+  );
 }
 
 /**
@@ -653,7 +689,7 @@ export function combineVerdicts(
  * stays testable without a git binary — `view.ts` supplies only the
  * `GitResult` shape it already has.
  *
- * FAIL CLOSED. `probeStagedDeletions` once did `if (!res.ok) continue;`,
+ * FAIL CLOSED. `probeDeletions` once did `if (!res.ok) continue;`,
  * which dropped a failed probe out of the set entirely — downstream
  * indistinguishable from "probed fine, no collision". That is an unknown
  * reading as SAFE on the one command in this pane that can destroy a file
@@ -692,7 +728,7 @@ export function probeVerdictFor(
 /**
  * The same judgement against a probe result set that has already been
  * parsed — the shape the BATCHED refresh probe needs, where one
- * `ls-files` answers for every staged-deletion row at once and each row
+ * `ls-files` answers for every deleted row at once and each row
  * reads its own answer out of the shared set.
  *
  * Safe to share one set across rows because every rule here is keyed on
