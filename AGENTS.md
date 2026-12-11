@@ -22,6 +22,7 @@ the docs in `docs/`, and one independent review per change.
 | Type-check | `npm run lint` |
 | Build | `npm run build` (type-checks, then writes `main.js` and `styles.css` at the repo root) |
 | Deploy to a vault | `npm run deploy -- /absolute/path/to/vault` |
+| Deploy a branch, live | `npm run deploy -- --mode=symlink /absolute/path/to/vault` |
 | Release | `npm run release -- --dry-run`, then without `--dry-run` |
 
 `styles.css` is committed but generated: the build concatenates
@@ -29,8 +30,16 @@ the docs in `docs/`, and one independent review per change.
 `styles/`, rebuild, and commit the result. Never hand-edit `styles.css`.
 `main.js` is gitignored.
 
-Deploy copies `main.js`, `manifest.json` and `styles.css` into
-`<vault>/.obsidian/plugins/better-git/`. A running Obsidian keeps the old
+Deploy builds the checkout it runs from — the main one or a branch's
+worktree — and copies `main.js`, `manifest.json` and `styles.css` into
+`<vault>/.obsidian/plugins/better-git/`. With `--mode=symlink` it links those
+three files to the checkout's build output instead, so each rebuild there is
+what the vault runs: that is how to try a branch in the owner's vault. The
+links are per file, never the whole plugin directory (a symlinked plugin
+directory is refused: it would put `.git` and `src/` in the vault and strand
+`data.json`). A worktree the vault links to must not be removed until the
+vault is deployed from somewhere else; the deploy warns when it links to one.
+Either mode replaces what the other left. A running Obsidian keeps the old
 bundle until you reload it:
 
 ```sh
