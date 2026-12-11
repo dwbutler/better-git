@@ -1,8 +1,8 @@
 import {
   fastForwardArgs,
   fetchArgs,
+  headAndUpstreamArgs,
   headRefArgs,
-  remoteRefExistsArgs,
   rmCachedArgs,
   rmCachedPathsArgs,
   stageArgs,
@@ -10,7 +10,6 @@ import {
   statusArgs,
   unstageArgs,
   unstagePathsArgs,
-  upstreamTargetArgs,
   verifyHeadArgs
 } from "./commands";
 import { GitResult, isUnbornHeadMessage } from "./runner";
@@ -172,8 +171,9 @@ export function pullState(
  * too surprising to do unasked.
  *
  * This is the cheap first gate, on what git already knows. It cannot see
- * a branch deleted on the remote but not yet pruned here; `upstreamOnRemote`
- * below asks the remote for that, just before the push.
+ * a branch deleted on the remote but not yet pruned here; the dry run
+ * read by `branchesPushWouldCreate` below asks the remote for that, just
+ * before the push.
  */
 export function shouldAutoPush(
   settings: BetterGitSettings,
@@ -183,67 +183,41 @@ export function shouldAutoPush(
   return settings.autoPush && upstream !== null && ab !== null;
 }
 
-export type UpstreamPresence =
-  /** The remote has the branch. */
-  | "exists"
-  /** The remote answered and has no such branch. */
-  | "gone"
-  /** The remote could not be asked (offline, auth). */
-  | "unreachable"
-  /** No branch, or no upstream git can name — nothing to ask about. */
-  | "unknown";
-
 /**
- * Ask the REMOTE whether the current branch's upstream still exists.
+ * The branches a push would CREATE on the remote, from the output of
+ * `pushDryRunArgs()`. Each ref line is `<flag>\t<from>:<to>\t<summary>`
+ * and `*` is git's flag for a ref that does not exist there yet.
  *
- * The local tracking ref is no evidence: the pane's fetch does not
- * prune, so after a branch is deleted on the remote — a merged pull
- * request, typically — status goes on reading `+0 -0` and a push would
- * quietly recreate the branch. `runSlow` carries the one network call.
+ * This is how the automatic push avoids bringing back a deleted branch.
+ * The local tracking ref is no evidence — the pane's fetch does not
+ * prune, so after a branch is deleted on the remote (a merged pull
+ * request, typically) status goes on reading `+0 -0`. The dry run asks
+ * the remote, about the ref the push would really write.
+ *
+ * Only `refs/heads/` destinations count: a new tag carried along by
+ * `push.followTags` is not a branch coming back.
  */
-export async function upstreamOnRemote(
-  run: RunGit,
-  runSlow: RunGit
-): Promise<UpstreamPresence> {
-  const head = await run(headRefArgs());
-  if (!head.ok) return "unknown";
-  const headRef = head.stdout.trim();
-  if (headRef.length === 0) return "unknown";
-  const target = await run(upstreamTargetArgs(headRef));
-  if (!target.ok) return "unknown";
-  const [remote, remoteRef] = target.stdout.replace(/\n$/, "").split("\0");
-  if (!remote || !remoteRef) return "unknown";
-  const res = await runSlow(remoteRefExistsArgs(remote, remoteRef));
-  if (res.ok) return "exists";
-  return res.kind === "failed" && res.exitCode === 2 ? "gone" : "unreachable";
+export function branchesPushWouldCreate(porcelain: string): string[] {
+  const created: string[] = [];
+  for (const line of porcelain.split("\n")) {
+    const [flag, refs] = line.split("\t");
+    if (flag !== "*" || refs === undefined) continue;
+    const to = refs.slice(refs.lastIndexOf(":") + 1);
+    const prefix = "refs/heads/";
+    if (to.startsWith(prefix)) created.push(to.slice(prefix.length));
+  }
+  return created;
 }
 
-/**
- * What an automatic push does with that answer. Only `exists` and
- * `unreachable` push: an unreachable remote cannot have a branch
- * recreated on it, and letting the push run is what shows the user
- * git's real error. The other two say why nothing was pushed.
- */
-export function autoPushRefusal(
-  presence: UpstreamPresence,
-  upstream: string | null
-): string | null {
-  const remote = upstream ?? "the upstream";
-  switch (presence) {
-    case "exists":
-    case "unreachable":
-      return null;
-    case "gone":
-      return (
-        `Not pushed: ${remote} no longer exists on the remote, and pushing ` +
-        "would recreate it. Click Push if that is what you want."
-      );
-    case "unknown":
-      return (
-        `Not pushed: could not work out where ${remote} lives on the ` +
-        "remote. Click Push to push anyway."
-      );
-  }
+/** The Notice when the automatic push stops rather than create a branch. */
+export function autoPushRefusal(created: string[]): string | null {
+  if (created.length === 0) return null;
+  const names = created.join(", ");
+  return (
+    `Not pushed: the remote has no branch ${names}, and pushing would ` +
+    "create it. If it was deleted there, that would bring it back. " +
+    "Click Push if that is what you want."
+  );
 }
 
 /**
@@ -281,12 +255,17 @@ export function fetchDue(
   return lastAttempt === null || now - lastAttempt >= gapMs;
 }
 
+/**
+ * `during` says which half a failure belongs to. A pull that failed in
+ * its `fetch` never reached the remote, so the counts on screen are
+ * stale; one that failed in its `merge` did, and they are current.
+ */
 export type PullOutcome =
   | { kind: "pulled" }
   | { kind: "up_to_date" }
   | { kind: "diverged"; ahead: number; behind: number }
-  | { kind: "timeout" }
-  | { kind: "failed"; message: string };
+  | { kind: "timeout"; during: "fetch" | "merge" }
+  | { kind: "failed"; during: "fetch" | "merge"; message: string };
 
 /**
  * Fast-forward to the upstream as it stands in the remote-tracking refs —
@@ -300,8 +279,20 @@ export type PullOutcome =
  *
  * When status cannot say (no upstream, upstream gone, status failed) the
  * merge runs anyway and git's own refusal is what the user reads.
+ *
+ * `runSlow` carries the merge. It crosses no network, but it writes the
+ * working tree and runs hooks and filters, and a git killed in the
+ * middle of that leaves files half-updated with HEAD unmoved — a state
+ * every later pull refuses. It gets the long budget for that reason.
+ *
+ * And "pulled" is not taken on git's exit code alone: afterwards HEAD
+ * must BE the upstream commit. Anything else that exits 0 — a merge
+ * commit, a squash — is reported as a failure, not as a pull.
  */
-export async function executeFastForward(run: RunGit): Promise<PullOutcome> {
+export async function executeFastForward(
+  run: RunGit,
+  runSlow: RunGit
+): Promise<PullOutcome> {
   const status = await run(statusArgs());
   const parsed = status.ok ? parseStatus(status.stdout) : null;
   const ab = parsed !== null && parsed.ok ? parsed.status.ab : null;
@@ -311,18 +302,34 @@ export async function executeFastForward(run: RunGit): Promise<PullOutcome> {
       return { kind: "diverged", ahead: ab.ahead, behind: ab.behind };
     }
   }
-  const res = await run(fastForwardArgs());
-  if (res.ok) return { kind: "pulled" };
-  if (res.kind === "timeout") return { kind: "timeout" };
-  return { kind: "failed", message: res.message };
+  const head = await run(headRefArgs());
+  const headRef = head.ok ? head.stdout.trim() : "";
+  const res = await runSlow(
+    fastForwardArgs(headRef.length > 0 ? headRef : null)
+  );
+  if (!res.ok) {
+    return res.kind === "timeout"
+      ? { kind: "timeout", during: "merge" }
+      : { kind: "failed", during: "merge", message: res.message };
+  }
+  const tips = await run(headAndUpstreamArgs());
+  const [tip, upstreamTip] = tips.ok ? tips.stdout.trim().split("\n") : [];
+  if (!tip || tip !== upstreamTip) {
+    return {
+      kind: "failed",
+      during: "merge",
+      message:
+        "git finished, but the branch is not at its upstream. Check the repository in a terminal."
+    };
+  }
+  return { kind: "pulled" };
 }
 
 /**
  * The clicked Pull: fetch, then fast-forward. A fetch that fails is
  * reported as that failure and nothing else is attempted — the counts in
  * hand are stale, so calling the branch "diverged" or "up to date" on
- * them would be a guess. `runSlow` carries the fetch, which crosses the
- * network.
+ * them would be a guess. `runSlow` carries both the fetch and the merge.
  */
 export async function executePull(
   run: RunGit,
@@ -331,10 +338,10 @@ export async function executePull(
   const fetched = await runSlow(fetchArgs());
   if (!fetched.ok) {
     return fetched.kind === "timeout"
-      ? { kind: "timeout" }
-      : { kind: "failed", message: fetched.message };
+      ? { kind: "timeout", during: "fetch" }
+      : { kind: "failed", during: "fetch", message: fetched.message };
   }
-  return executeFastForward(run);
+  return executeFastForward(run, runSlow);
 }
 
 /** The Notice for a pull's outcome. The one place this text is written. */
@@ -355,7 +362,9 @@ export function pullNotice(
         "fast-forward. Nothing was changed. Merge or rebase in a terminal."
       );
     case "timeout":
-      return "Pull timed out — it may still have completed; check in a terminal.";
+      return outcome.during === "fetch"
+        ? "Pull timed out while fetching. Nothing was changed."
+        : "Pull timed out while updating files — it may have stopped partway; check in a terminal.";
     case "failed":
       return `Pull failed: ${outcome.message}`;
   }

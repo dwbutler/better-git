@@ -7,6 +7,8 @@
  * joins, and the platform check — git runs nowhere but here).
  */
 
+import { EMPTY_VALUE_ENV } from "./commands";
+
 export type GitErrorKind =
   | "git_missing"
   | "not_a_repo"
@@ -150,7 +152,10 @@ export class GitRunner {
             // stage BOTH (verified live). Literal matching at the env
             // level covers every command in one place; `--no-index` args
             // are plain paths and unaffected.
-            GIT_LITERAL_PATHSPECS: "1"
+            GIT_LITERAL_PATHSPECS: "1",
+            // An empty value for `--config-env` to point at
+            // (fastForwardArgs in commands.ts).
+            [EMPTY_VALUE_ENV]: ""
           }
         },
         (error, stdout, stderr) => {

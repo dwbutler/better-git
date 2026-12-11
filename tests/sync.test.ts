@@ -15,7 +15,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { fastForwardArgs, fetchArgs, statusArgs } from "../src/commands";
+import {
+  fastForwardArgs,
+  fetchArgs,
+  pushDryRunArgs,
+  statusArgs
+} from "../src/commands";
 import { GitRunner } from "../src/runner";
 import { DEFAULT_SETTINGS, parseSettings } from "../src/settings";
 import { parseStatus } from "../src/status";
@@ -23,14 +28,14 @@ import {
   FETCH_FOCUS_GAP_MS,
   FETCH_INTERVAL_MS,
   autoPushRefusal,
+  branchesPushWouldCreate,
   executeFastForward,
   executePull,
   fetchDue,
   pullNotice,
   pullState,
   shouldAutoPull,
-  shouldAutoPush,
-  upstreamOnRemote
+  shouldAutoPush
 } from "../src/write";
 
 describe("parseSettings", () => {
@@ -78,13 +83,29 @@ describe("fetchArgs / fastForwardArgs", () => {
   });
 
   it("the fast-forward is a merge that cannot merge, stash, or replace an ignored file", () => {
-    expect(fastForwardArgs()).toEqual([
+    expect(fastForwardArgs("refs/heads/main")).toEqual([
+      "-c",
+      "pull.twohead=ort",
+      "--config-env=branch.main.mergeoptions=BETTER_GIT_EMPTY",
       "merge",
       "--ff-only",
       "--no-autostash",
       "--no-overwrite-ignore",
+      "--no-squash",
       "@{upstream}"
     ]);
+  });
+
+  it("detached HEAD has no branch options to empty", () => {
+    expect(fastForwardArgs(null).slice(0, 3)).toEqual([
+      "-c",
+      "pull.twohead=ort",
+      "merge"
+    ]);
+  });
+
+  it("the dry run is the bare push, not performed", () => {
+    expect(pushDryRunArgs()).toEqual(["push", "--dry-run", "--porcelain"]);
   });
 });
 
@@ -227,8 +248,20 @@ describe("pullNotice", () => {
 
   it("a failure carries git's own words", () => {
     expect(
-      pullNotice({ kind: "failed", message: "fatal: boom" }, "origin/main")
+      pullNotice(
+        { kind: "failed", during: "merge", message: "fatal: boom" },
+        "origin/main"
+      )
     ).toBe("Pull failed: fatal: boom");
+  });
+
+  it("a timeout says which half, because only one of them can leave a mess", () => {
+    expect(
+      pullNotice({ kind: "timeout", during: "fetch" }, "origin/main")
+    ).toContain("Nothing was changed");
+    expect(
+      pullNotice({ kind: "timeout", during: "merge" }, "origin/main")
+    ).toContain("check in a terminal");
   });
 });
 
@@ -475,8 +508,95 @@ describe("executePull (real git)", () => {
 
     const outcome = await pull(local);
 
-    expect(outcome.kind).toBe("failed");
+    expect(outcome).toMatchObject({ kind: "failed", during: "fetch" });
     expectUntouched(local, head);
+  });
+
+  /**
+   * The diverged tests above never reach the merge: status answers
+   * first. These run the merge command ITSELF on a diverged branch, so
+   * they fail if `--ff-only` is ever dropped from it — the case that
+   * matters when a commit lands between the status and the merge.
+   */
+  describe("the merge command alone, on a diverged branch", () => {
+    const configs: [string, string[][]][] = [
+      ["no config", []],
+      ["merge.ff=false", [["merge.ff", "false"]]],
+      ["pull.twohead=ours", [["pull.twohead", "ours"]]],
+      ["branch.main.mergeoptions=-s ours", [["branch.main.mergeoptions", "-s ours"]]],
+      ["branch.main.mergeoptions=--no-ff", [["branch.main.mergeoptions", "--no-ff"]]]
+    ];
+    for (const [name, pairs] of configs) {
+      it(`${name}: refuses and changes nothing`, async () => {
+        const { local, head } = diverge();
+        git(local, "fetch", "-q");
+        for (const [key, value] of pairs) git(local, "config", key, value);
+
+        const res = await new GitRunner(local).run(
+          fastForwardArgs("refs/heads/main")
+        );
+
+        expect(res.ok).toBe(false);
+        expectUntouched(local, head);
+      });
+    }
+  });
+
+  /**
+   * Strictly behind, with config that makes a plain `merge --ff-only`
+   * do something else and still exit 0. Measured on git 2.56: `ours`
+   * writes a merge commit that discards the upstream's change; `--squash`
+   * changes the files and leaves HEAD where it was.
+   */
+  describe("strictly behind, with merge config that defeats --ff-only", () => {
+    const configs: [string, string, string][] = [
+      ["pull.twohead=ours", "pull.twohead", "ours"],
+      ["branch.main.mergeoptions=-s ours", "branch.main.mergeoptions", "-s ours"],
+      ["branch.main.mergeoptions=--squash", "branch.main.mergeoptions", "--squash"],
+      ["branch.main.mergeoptions=--no-such-option", "branch.main.mergeoptions", "--no-such-option"]
+    ];
+    for (const [name, key, value] of configs) {
+      it(`${name}: still a plain fast-forward to the upstream`, async () => {
+        const { local, other } = fixture();
+        commit(other, "a.md", "theirs\n", true);
+        git(local, "config", key, value);
+
+        expect(await pull(local)).toEqual({ kind: "pulled" });
+
+        expect(git(local, "rev-parse", "HEAD")).toBe(
+          git(other, "rev-parse", "HEAD")
+        );
+        expect(readFileSync(join(local, "a.md"), "utf8")).toBe("theirs\n");
+        expect(git(local, "status", "--porcelain")).toBe("");
+      });
+    }
+
+    it("the hazard is real: without the overrides, `ours` exits 0 with a merge commit", () => {
+      const { local, other } = fixture();
+      commit(other, "a.md", "theirs\n", true);
+      git(local, "config", "pull.twohead", "ours");
+      git(local, "fetch", "-q");
+      git(local, "merge", "-q", "--ff-only", "@{upstream}");
+      expect(git(local, "rev-parse", "HEAD")).not.toBe(
+        git(other, "rev-parse", "HEAD")
+      );
+      expect(readFileSync(join(local, "a.md"), "utf8")).toBe("one\n");
+    });
+
+    it("a branch name containing '=' still gets its options emptied", async () => {
+      const { local, other } = fixture();
+      git(local, "checkout", "-q", "--no-track", "-b", "a=b");
+      git(local, "push", "-q", "-u", "origin", "a=b");
+      git(other, "fetch", "-q");
+      git(other, "checkout", "-q", "a=b");
+      commit(other, "a.md", "theirs\n", true);
+      git(local, "config", "branch.a=b.mergeoptions", "-s ours");
+
+      expect(await pull(local)).toEqual({ kind: "pulled" });
+      expect(git(local, "rev-parse", "HEAD")).toBe(
+        git(other, "rev-parse", "HEAD")
+      );
+    });
   });
 
   it("uncommitted edit to an UNRELATED file: pulls, the edit survives", async () => {
@@ -544,7 +664,10 @@ describe("executeFastForward (real git) — the automatic pull's half, no networ
     commit(other, "a.md", "two\n", true);
     const runner = new GitRunner(local);
 
-    expect(await executeFastForward((args) => runner.run(args))).toEqual({
+    expect(await executeFastForward(
+        (args) => runner.run(args),
+        (args) => runner.run(args)
+      )).toEqual({
       kind: "up_to_date"
     });
     expect(readFileSync(join(local, "a.md"), "utf8")).toBe("one\n");
@@ -556,20 +679,21 @@ describe("executeFastForward (real git) — the automatic pull's half, no networ
     const runner = new GitRunner(local);
     expect((await runner.run(fetchArgs())).ok).toBe(true);
 
-    expect(await executeFastForward((args) => runner.run(args))).toEqual({
+    expect(await executeFastForward(
+        (args) => runner.run(args),
+        (args) => runner.run(args)
+      )).toEqual({
       kind: "pulled"
     });
     expect(readFileSync(join(local, "a.md"), "utf8")).toBe("two\n");
   });
 });
 
-describe("upstreamOnRemote (real git) — the automatic push's last check", () => {
-  function presence(dir: string): ReturnType<typeof upstreamOnRemote> {
-    const runner = new GitRunner(dir);
-    return upstreamOnRemote(
-      (args) => runner.run(args),
-      (args) => runner.run(args)
-    );
+describe("the automatic push's dry run (real git)", () => {
+  async function wouldCreate(dir: string): Promise<string[]> {
+    const res = await new GitRunner(dir).run(pushDryRunArgs());
+    if (!res.ok) throw new Error(res.message);
+    return branchesPushWouldCreate(res.stdout);
   }
 
   /** `local` on a pushed branch `feat` that tracks `origin/feat`. */
@@ -581,21 +705,41 @@ describe("upstreamOnRemote (real git) — the automatic push's last check", () =
     return { local, other };
   }
 
-  it("a live upstream: exists", async () => {
+  it("a live upstream with a commit to push: creates nothing", async () => {
     const { local } = fixture();
-    expect(await presence(local)).toBe("exists");
+    commit(local, "b.md", "mine\n");
+    expect(await wouldCreate(local)).toEqual([]);
   });
 
-  it("deleted on the remote, NOT pruned here: status still says in sync, the remote says gone", async () => {
+  it("the dry run pushes nothing", async () => {
+    const { local, other } = fixture();
+    commit(local, "b.md", "mine\n");
+    await wouldCreate(local);
+    git(other, "fetch", "-q");
+    expect(git(other, "rev-parse", "origin/main")).toBe(
+      git(other, "rev-parse", "HEAD")
+    );
+    expect(await ab(local)).toEqual({ ahead: 1, behind: 0 });
+  });
+
+  it("deleted on the remote, NOT pruned here: status still says in sync, the dry run says it would create it", async () => {
     const { local, other } = onFeature();
     git(other, "push", "-q", "origin", "--delete", "feat");
     git(local, "fetch", "-q");
+    commit(local, "b.md", "more\n");
 
     // What makes this a hazard: nothing local shows the branch is gone.
-    expect(await ab(local)).toEqual({ ahead: 0, behind: 0 });
-    expect(shouldAutoPush({ ...DEFAULT_SETTINGS, autoPush: true }, "origin/feat", await ab(local))).toBe(true);
+    expect(await ab(local)).toEqual({ ahead: 1, behind: 0 });
+    expect(
+      shouldAutoPush(
+        { ...DEFAULT_SETTINGS, autoPush: true },
+        "origin/feat",
+        await ab(local)
+      )
+    ).toBe(true);
 
-    expect(await presence(local)).toBe("gone");
+    expect(await wouldCreate(local)).toEqual(["feat"]);
+    expect(git(other, "ls-remote", "origin", "refs/heads/feat")).toBe("");
   });
 
   it("the hazard is real: a bare push there recreates the branch", () => {
@@ -606,49 +750,67 @@ describe("upstreamOnRemote (real git) — the automatic push's last check", () =
     expect(git(other, "ls-remote", "origin", "refs/heads/feat")).not.toBe("");
   });
 
-  it("a remote branch named differently from the local one is found by its remote name", async () => {
-    const { local } = fixture();
-    git(local, "checkout", "-q", "--no-track", "-b", "mine");
-    git(local, "push", "-q", "origin", "mine:theirs");
-    git(local, "branch", "-q", "--set-upstream-to=origin/theirs");
-    expect(await presence(local)).toBe("exists");
+  it("push.default=current to a deleted branch that is NOT the upstream: still caught", async () => {
+    const { local, other } = fixture();
+    git(local, "config", "push.default", "current");
+    git(local, "checkout", "-q", "-b", "feat", "--track", "origin/main");
+    commit(local, "b.md", "feature\n");
+    git(local, "push", "-q");
+    git(other, "push", "-q", "origin", "--delete", "feat");
+    commit(local, "b.md", "more\n");
+
+    // The upstream, origin/main, is alive and well — a check that asked
+    // about the upstream would say "exists" and the push would recreate
+    // origin/feat.
+    expect(await wouldCreate(local)).toEqual(["feat"]);
   });
 
-  it("remote unreachable: unreachable, not gone", async () => {
+  it("remote unreachable: the dry run FAILS, it does not report nothing to create", async () => {
     const { local } = fixture();
+    commit(local, "b.md", "mine\n");
     git(local, "remote", "set-url", "origin", join(local, "..", "gone.git"));
-    expect(await presence(local)).toBe("unreachable");
+    const res = await new GitRunner(local).run(pushDryRunArgs());
+    expect(res.ok).toBe(false);
+  });
+});
+
+describe("branchesPushWouldCreate", () => {
+  it("reads the * flag and nothing else", () => {
+    const out = [
+      "To /tmp/remote.git",
+      " \trefs/heads/main:refs/heads/main\t1234567..89abcde",
+      "*\trefs/heads/feat:refs/heads/feat\t[new branch]",
+      "=\trefs/heads/same:refs/heads/same\t[up to date]",
+      "Done"
+    ].join("\n");
+    expect(branchesPushWouldCreate(out)).toEqual(["feat"]);
   });
 
-  it("detached HEAD: unknown", async () => {
-    const { local } = fixture();
-    git(local, "checkout", "-q", "--detach");
-    expect(await presence(local)).toBe("unknown");
+  it("names the DESTINATION when it differs from the local branch", () => {
+    expect(
+      branchesPushWouldCreate("*\tHEAD:refs/heads/theirs\t[new branch]\n")
+    ).toEqual(["theirs"]);
   });
 
-  it("a branch with no upstream: unknown", async () => {
-    const { local } = fixture();
-    git(local, "checkout", "-q", "--no-track", "-b", "solo");
-    expect(await presence(local)).toBe("unknown");
+  it("a new tag is not a branch coming back", () => {
+    expect(
+      branchesPushWouldCreate("*\trefs/tags/v1:refs/tags/v1\t[new tag]\n")
+    ).toEqual([]);
+  });
+
+  it("empty output creates nothing", () => {
+    expect(branchesPushWouldCreate("")).toEqual([]);
   });
 });
 
 describe("autoPushRefusal", () => {
-  it("pushes when the branch exists", () => {
-    expect(autoPushRefusal("exists", "origin/main")).toBeNull();
+  it("nothing to create: no refusal", () => {
+    expect(autoPushRefusal([])).toBeNull();
   });
 
-  it("pushes when the remote is unreachable, so the push reports git's error", () => {
-    expect(autoPushRefusal("unreachable", "origin/main")).toBeNull();
-  });
-
-  it("refuses a gone branch, naming it and the way to recreate it", () => {
-    const text = autoPushRefusal("gone", "origin/feat");
-    expect(text).toContain("origin/feat no longer exists on the remote");
+  it("names the branch and the way to push anyway", () => {
+    const text = autoPushRefusal(["feat"]);
+    expect(text).toContain("the remote has no branch feat");
     expect(text).toContain("Click Push");
-  });
-
-  it("refuses when it cannot tell where the upstream lives", () => {
-    expect(autoPushRefusal("unknown", "origin/feat")).toContain("Not pushed");
   });
 });

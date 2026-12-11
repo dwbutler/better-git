@@ -99,10 +99,10 @@ directions.
   vault indexes, otherwise to the system trash (Electron `shell.trashItem`).
   Stage, unstage, commit, pull and push do not confirm.
 - **Pull only fast-forwards.** It is `git fetch` then `fastForwardArgs()`
-  (`merge --ff-only --no-autostash --no-overwrite-ignore @{upstream}`), never
-  `git pull`, so no pull from the pane, clicked or automatic, can start a
-  merge or a rebase, leave a conflict, or replace an untracked file. Do not
-  loosen it.
+  (a `merge --ff-only` with the flags and config overrides that keep it
+  one), never `git pull`, so no pull from the pane, clicked or automatic,
+  can start a merge or a rebase, leave a conflict, or replace an untracked
+  file. Every flag there is load-bearing and has a test; do not loosen it.
 - **No private content in tests or fixtures.** Test data is invented. This repo
   is public, and a fixture copied from a real vault publishes that vault.
 - **Keep dependencies minimal.** Prefer Obsidian APIs and plain TypeScript.

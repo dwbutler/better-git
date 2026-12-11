@@ -1090,7 +1090,8 @@ then `fastForwardArgs()` (`commands.ts`):
 
 ```
 git fetch
-git merge --ff-only --no-autostash --no-overwrite-ignore @{upstream}
+git -c pull.twohead=ort --config-env=branch.<name>.mergeoptions=BETTER_GIT_EMPTY \
+    merge --ff-only --no-autostash --no-overwrite-ignore --no-squash @{upstream}
 ```
 
 It is deliberately **not `git pull`**, and each part closes one way a
@@ -1102,20 +1103,56 @@ pull could cost the user something:
 | `--ff-only` | a diverged branch is merged |
 | `--no-autostash` | `merge.autoStash=true` stashes uncommitted edits, fast-forwards, and re-applies the stash — and the re-apply can conflict |
 | `--no-overwrite-ignore` | an untracked file that is **ignored** is silently replaced when an incoming commit adds one at its path, and nothing holds the old bytes |
+| `--no-squash` | a `--squash` in the branch's merge options changes the files and leaves `HEAD` where it was |
+| the two config overrides | see below |
+
+**`--ff-only` is not the last word, which is what the config overrides
+are for.** A merge *strategy* that cannot fast-forward (`ours`) makes git
+drop `--ff-only` and write a real merge commit — one that discards the
+upstream's change — and exit 0 (measured on git 2.56). A strategy can
+arrive from `pull.twohead` or from `branch.<name>.mergeoptions`, and one
+given on the command line only adds to the list. So both sources are
+overridden for this one command: the default strategy is named outright,
+and the branch's merge options are emptied. The second uses
+`--config-env` rather than `-c` because a branch name may contain `=`,
+which `-c` splits on; the runner sets `BETTER_GIT_EMPTY` to the empty
+string for it to point at.
+
+**And "pulled" is not taken on git's exit code.** After the merge,
+`executeFastForward()` checks that `HEAD` is the upstream commit; anything
+else that exited 0 is reported as a failure. The overrides are what stop
+the known ways of getting there; the check is for the unknown ones.
 
 What that leaves is a fast-forward, which moves the branch to commits
 that already contain everything local. Git refuses it, changing nothing,
 in the three cases where it would lose something: an uncommitted edit to
 a file the incoming commits change, an untracked file where they add one,
-and — only because of the last flag — an ignored file where they add one.
-That third case is real in a vault: a file ignored on this machine (in
-`.git/info/exclude` or a global excludes file) but committed from
-another. `tests/sync.test.ts` runs every one of these against the real
-git binary and asserts the user's bytes and `HEAD` are as they were; the
-diverged cases also assert a clean tree with no `MERGE_HEAD` or rebase
-directory, with `pull.rebase` and `pull.ff=false` set. The ignored-file
-test has a companion showing that a plain `git pull --ff-only` in the
-same repository does destroy the file, so the hazard is measured.
+and — only because of `--no-overwrite-ignore` — an ignored file where
+they add one. That third case is real in a vault: a file ignored on this
+machine (in `.git/info/exclude` or a global excludes file) but committed
+from another.
+
+`tests/sync.test.ts` runs all of this against the real git binary:
+
+- each of the three refusals, asserting the user's bytes and `HEAD`;
+- the merge command **by itself** on a diverged branch, under
+  `merge.ff=false`, `pull.twohead=ours` and hostile merge options,
+  asserting it fails with a clean tree and no `MERGE_HEAD`. (The
+  diverged tests that go through `executePull()` never reach the merge —
+  status answers first — so they cannot show the flag matters; these
+  can.)
+- a strictly-behind branch under each config that defeats `--ff-only`,
+  asserting a plain fast-forward to the upstream commit;
+- two companions that run the unguarded command and show the damage: a
+  plain `git pull --ff-only` destroying the ignored file, and a plain
+  `merge --ff-only` under `pull.twohead=ours` producing a merge commit.
+
+**The merge gets the long timeout** (`SLOW_TIMEOUT_MS`), though it
+crosses no network. It writes the working tree and runs hooks and
+filters, and a git killed partway through leaves files half-updated with
+`HEAD` unmoved — a state every later pull refuses. No timeout makes
+killing a checkout safe; the long one makes it rare, and the Notice for
+it says the pull may have stopped partway.
 
 This differs on purpose from Push, whose benchmark is "exactly what your
 own `git push` would do". A plain `git pull` can leave the repository
@@ -1166,7 +1203,8 @@ second click works.
 **A failed background fetch raises no Notice** — being offline is
 ordinary, and a Notice every five minutes is not. Instead the header
 shows `fetch failed`, with git's message in its tooltip, until a fetch
-succeeds; otherwise an unreachable remote would leave the pane reading
+succeeds — a background one, or a clicked Pull's own (a `PullOutcome`
+says which half failed, so a Pull refused at the merge still clears it); otherwise an unreachable remote would leave the pane reading
 "up to date" with nothing to say the count is stale.
 
 Fetch moves remote-tracking refs and nothing else. It is on by default
@@ -1206,32 +1244,34 @@ upstream and git does not already report it gone. With the upstream
 gone, a clicked Push recreates the remote branch; doing that unasked
 would be a surprise, so the automatic one does not.
 
-**So the automatic push asks the remote first.** `shouldAutoPush()` only
+**So the automatic push does a dry run first.** `shouldAutoPush()` only
 knows what git knows, and that is not enough: the pane's fetch does not
 prune (deleting refs unasked is its own surprise), so after a branch is
 deleted on the remote — a merged pull request, typically — the tracking
-ref survives and status still reads `+0 -0`. Inside the queued push,
-before `git push`, `upstreamOnRemote()` (`write.ts`) resolves where the
-upstream lives (`for-each-ref` with `%(upstream:remotename)` and
-`%(upstream:remoteref)`, not by splitting `origin/main`) and runs
-`git ls-remote --exit-code`. `autoPushRefusal()` turns the answer into
-what happens:
+ref survives and status still reads in sync. Inside the queued push,
+before `git push`, the automatic path runs `git push --dry-run
+--porcelain` and `branchesPushWouldCreate()` (`write.ts`) reads it for
+git's `*` flag, a ref the push would **create**:
 
-| The remote says | Automatic push |
+| The dry run says | Automatic push |
 |---|---|
-| the branch exists | pushes |
-| no such branch (exit 2) | **does not push**; a Notice says pushing would recreate it and to click Push if that is wanted |
-| could not be reached | pushes anyway — an unreachable remote cannot have a branch recreated on it, and the push's own failure is what shows git's real error |
-| HEAD is detached, or git cannot name the upstream's remote | does not push, and says so |
+| it would create no branch | pushes |
+| it would create a branch | **does not push**; a Notice names the branch, says pushing would create it, and to click Push if that is wanted |
+| it failed (unreachable, rejected, timed out) | **does not push**; the same failure Notice a push would raise |
 
-This costs one extra round trip per automatic push. A clicked Push never
-asks. The check and the push are two commands, so a branch deleted in
-the instant between them is still recreated; that is the same accepted
+It asks the push itself rather than looking up the upstream because the
+two can differ: under `push.default=current`, `remote.pushDefault` or a
+`pushurl`, the branch a push writes is not the one the branch tracks,
+and a check on the upstream says "exists" while the push recreates
+something else. A failed dry run stops the push rather than falling
+through to it, because "could not ask, pushed anyway" is exactly how a
+branch comes back on a flaky connection.
+
+This costs one extra round trip per automatic push, and a `pre-push`
+hook runs for the dry run as well as the push. A clicked Push never asks.
+The dry run and the push are two commands, so a branch deleted in the
+instant between them is still recreated; that is the same accepted
 process-level race as the restore guard above.
-
-The gate reads the upstream, but the push itself is still the bare
-`git push`: where it goes is whatever `push.default` and
-`remote.pushDefault` say, as with a click.
 
 Commits made anywhere else — a terminal, an agent, another plugin — are
 not pushed. A push the remote rejects (it has commits you lack) fails
@@ -1240,7 +1280,8 @@ with git's message exactly as a click would.
 ### Only while the pane is open
 
 All of this lives on the view. With no Git pane open nothing fetches,
-pulls or pushes. Two Git panes open on one vault each keep their own
+pulls or pushes, and a background fetch still running when the pane
+closes does nothing further when it returns. Two Git panes open on one vault each keep their own
 clock and queue, so both fetch and both may announce the same pull.
 
 ## What the plugin stores

@@ -12,6 +12,7 @@ import {
   commitArgs,
   fetchArgs,
   pushArgs,
+  pushDryRunArgs,
   repoInfoArgs,
   resetArgs,
   restoreStagedDeletionArgs,
@@ -121,6 +122,7 @@ import {
   executeFastForward,
   executeGitWrite,
   autoPushRefusal,
+  branchesPushWouldCreate,
   executePull,
   fetchDue,
   pullNotice,
@@ -128,8 +130,7 @@ import {
   pushState,
   resetKind,
   shouldAutoPull,
-  shouldAutoPush,
-  upstreamOnRemote
+  shouldAutoPush
 } from "./write";
 
 export const GIT_VIEW_TYPE = "better-git";
@@ -352,6 +353,14 @@ export class GitView extends ItemView {
   /** git's message from the last background fetch, null once one succeeds. */
   private fetchError: string | null = null;
   /**
+   * Bumped by every clicked Pull. A background fetch that started before
+   * one and finishes after it must not write its older answer over the
+   * Pull's newer one.
+   */
+  private fetchEpoch = 0;
+  /** Set by onClose: a sync still in flight then must do nothing more. */
+  private closed = false;
+  /**
    * The last auto-pull failure shown. An auto-pull that cannot go through
    * is retried on every fetch, and would otherwise raise the same Notice
    * every five minutes; it speaks again only when the reason changes.
@@ -429,6 +438,7 @@ export class GitView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
+    this.closed = false;
     this.contentEl.addClass("dgit");
     const root = this.contentEl.createDiv({ cls: "dgit-root" });
     this.headerEl = root.createDiv({ cls: "dgit-header" });
@@ -542,6 +552,7 @@ export class GitView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.closed = true;
     this.scheduler.detach();
     this.unwatchGit?.();
     this.unwatchGit = null;
@@ -3322,9 +3333,9 @@ export class GitView extends ItemView {
 
   /**
    * `auto` is the push that follows a commit with nobody clicking. It
-   * differs in exactly one way: it first asks the remote whether the
-   * upstream branch still exists, and stops if not. A clicked Push never
-   * asks — recreating the branch is what that click means.
+   * differs in exactly one way: it first runs the push as a dry run, and
+   * stops if that push would create a branch on the remote. A clicked
+   * Push never asks — creating the branch is what that click means.
    */
   private runPush(auto = false): void {
     const runner = this.runner;
@@ -3348,22 +3359,28 @@ export class GitView extends ItemView {
           generation,
           () => this.configGeneration,
           async () => {
-            if (auto) {
+            // Own budget: a push moves packs over a network; the read
+            // timeout would kill a legitimately slow one mid-transfer.
+            let res = auto
+              ? await runner.run(pushDryRunArgs(), [0], SLOW_TIMEOUT_MS)
+              : null;
+            if (res !== null && res.ok) {
               const refusal = autoPushRefusal(
-                await upstreamOnRemote(
-                  (args) => runner.run(args),
-                  (args) => runner.run(args, [0], SLOW_TIMEOUT_MS)
-                ),
-                upstream ?? null
+                branchesPushWouldCreate(res.stdout)
               );
               if (refusal !== null) {
                 new Notice(refusal);
                 return;
               }
+              res = null;
             }
-            // Own budget: a push moves packs over a network; the read
-            // timeout would kill a legitimately slow one mid-transfer.
-            const res = await runner.run(pushArgs(), [0], SLOW_TIMEOUT_MS);
+            // A dry run that FAILED is the answer: the real push would
+            // fail the same way, and pushing after "could not ask" is
+            // how a branch gets recreated on a flaky connection. It
+            // falls through to the failure Notices below.
+            if (res === null) {
+              res = await runner.run(pushArgs(), [0], SLOW_TIMEOUT_MS);
+            }
             // Failures surface git's own words; the plugin never prompts
             // for credentials (GIT_TERMINAL_PROMPT=0) — interactive auth
             // belongs in the user's terminal.
@@ -3419,15 +3436,17 @@ export class GitView extends ItemView {
             // A pull the user asked for always answers, and whatever it
             // says supersedes an earlier auto-pull complaint.
             this.lastAutoPullFailure = null;
-            // Any of these three is only reachable past a fetch that
-            // succeeded (executePull stops at a failed one).
-            if (
-              outcome.kind === "pulled" ||
-              outcome.kind === "up_to_date" ||
-              outcome.kind === "diverged"
-            ) {
-              this.fetchError = null;
-            }
+            // The header's "fetch failed" follows this pull's own fetch:
+            // cleared unless that is the half that failed.
+            this.fetchEpoch++;
+            const fetchFailed =
+              (outcome.kind === "failed" || outcome.kind === "timeout") &&
+              outcome.during === "fetch";
+            this.fetchError = !fetchFailed
+              ? null
+              : outcome.kind === "failed"
+                ? outcome.message
+                : "git fetch timed out";
             new Notice(pullNotice(outcome, upstream));
           },
           () =>
@@ -3473,16 +3492,22 @@ export class GitView extends ItemView {
     if (!fetchDue(now, this.lastFetchAttempt, gapMs)) return;
     this.lastFetchAttempt = now;
     this.syncInFlight = true;
+    const epoch = this.fetchEpoch;
     void (async () => {
       const fetched = await runner.run(fetchArgs(), [0], SLOW_TIMEOUT_MS);
-      if (generation !== this.configGeneration) return;
-      this.fetchError = fetched.ok ? null : fetched.message;
+      if (this.closed || generation !== this.configGeneration) return;
+      if (epoch === this.fetchEpoch) {
+        this.fetchError = fetched.ok ? null : fetched.message;
+      }
       if (!fetched.ok || !this.plugin.settings.autoPull) return;
       await this.writes.run(() =>
         executeCapturedWrite(
           generation,
           () => this.configGeneration,
-          () => this.autoPull(runner),
+          async () => {
+            // The pane may have closed while this waited its turn.
+            if (!this.closed) await this.autoPull(runner);
+          },
           () => {}
         )
       );
@@ -3514,7 +3539,10 @@ export class GitView extends ItemView {
       return;
     }
     const upstream = parsed.status.upstream;
-    const outcome = await executeFastForward((args) => runner.run(args));
+    const outcome = await executeFastForward(
+      (args) => runner.run(args),
+      (args) => runner.run(args, [0], SLOW_TIMEOUT_MS)
+    );
     if (outcome.kind === "pulled") {
       this.lastAutoPullFailure = null;
       new Notice(pullNotice(outcome, upstream));

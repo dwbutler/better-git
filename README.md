@@ -76,9 +76,10 @@ Under Settings → Community plugins → Better Git:
   once.
 - **Push automatically** (off by default). Pushes after each commit you make
   in the pane, when the branch has an upstream. Commits made elsewhere are
-  not pushed. It asks the remote first whether the branch still exists: if
-  it was deleted there (after a merged pull request, say), nothing is pushed
-  and a notice says so, rather than quietly recreating it.
+  not pushed. It first checks what the push would do: if it would create a
+  branch on the remote, as it would after the branch was deleted there (a
+  merged pull request, say), nothing is pushed and a notice says so, rather
+  than quietly bringing the branch back.
 
 All three act only while the Git pane is open.
 

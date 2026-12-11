@@ -264,33 +264,32 @@ export function fetchArgs(): string[] {
   return ["fetch"];
 }
 
+/**
+ * An environment variable the runner always sets to the empty string, so
+ * a command can hand git an empty config value through `--config-env`.
+ */
+export const EMPTY_VALUE_ENV = "BETTER_GIT_EMPTY";
+
 /** The full ref HEAD points at (`refs/heads/main`); fails when detached. */
 export function headRefArgs(): string[] {
   return ["symbolic-ref", "--quiet", "HEAD"];
 }
 
 /**
- * Where a local branch's upstream actually lives: the remote's name and
- * the ref's name ON that remote, NUL-separated. Asked of git rather than
- * split out of `origin/main`, because remote names may contain slashes
- * and the remote branch need not share the local one's name.
+ * What a bare `git push` WOULD do, without doing it, in the porcelain
+ * format: one tab-separated line per ref, led by a flag character. The
+ * automatic push reads it for the `*` flag — a ref the push would create.
+ * Asking the push itself, rather than looking up the upstream, covers
+ * every way a push can be pointed somewhere else (`push.default`,
+ * `remote.pushDefault`, a `pushurl`) in one round trip.
  */
-export function upstreamTargetArgs(headRef: string): string[] {
-  return [
-    "for-each-ref",
-    "--format=%(upstream:remotename)%00%(upstream:remoteref)",
-    headRef
-  ];
+export function pushDryRunArgs(): string[] {
+  return ["push", "--dry-run", "--porcelain"];
 }
 
-/**
- * Does `remoteRef` exist on `remote` right now? `--exit-code` makes "no
- * such ref" exit 2, distinct from a remote that could not be reached.
- * This asks the remote itself; the local tracking ref cannot answer,
- * because it outlives a deleted remote branch until someone prunes.
- */
-export function remoteRefExistsArgs(remote: string, remoteRef: string): string[] {
-  return ["ls-remote", "--exit-code", "--", remote, remoteRef];
+/** HEAD and the upstream, one sha per line. */
+export function headAndUpstreamArgs(): string[] {
+  return ["rev-parse", "HEAD", "@{upstream}"];
 }
 
 /**
@@ -313,15 +312,44 @@ export function remoteRefExistsArgs(remote: string, remoteRef: string): string[]
  *   re-apply CAN conflict. Without it git refuses up front when an
  *   incoming commit touches a file with uncommitted edits.
  *
+ * - `--no-squash` — a `--squash` in the branch's merge options would
+ *   change the index and the files and leave HEAD where it was.
+ *
  * `merge` cannot rebase whatever `pull.rebase` says, which is the other
  * thing using it buys.
+ *
+ * TWO CONFIG OVERRIDES RIDE IN FRONT, because `--ff-only` alone is not
+ * the last word: a merge STRATEGY that cannot fast-forward (`ours`) makes
+ * git drop `--ff-only` and write a real merge commit, exit 0. A strategy
+ * can arrive from `pull.twohead` or from `branch.<name>.mergeoptions`,
+ * and one given on the command line only adds to the list. So both
+ * sources are overridden for this one command: the default strategy is
+ * named outright, and the branch's merge options are emptied.
+ *
+ * The branch override is `--config-env`, not `-c`, because a branch name
+ * may contain `=`: `-c branch.a=b.mergeoptions=` is split at the FIRST
+ * `=` and sets a key that does not exist (measured on git 2.56), while
+ * `--config-env` splits at the last. Its value comes from
+ * `EMPTY_VALUE_ENV`, which the runner sets to the empty string.
+ *
+ * `headRef` is HEAD's full ref (`refs/heads/main`), or null when
+ * detached — no branch, so no branch options to empty.
  */
-export function fastForwardArgs(): string[] {
+export function fastForwardArgs(headRef: string | null): string[] {
+  const config = ["-c", "pull.twohead=ort"];
+  const prefix = "refs/heads/";
+  if (headRef !== null && headRef.startsWith(prefix)) {
+    config.push(
+      `--config-env=branch.${headRef.slice(prefix.length)}.mergeoptions=${EMPTY_VALUE_ENV}`
+    );
+  }
   return [
+    ...config,
     "merge",
     "--ff-only",
     "--no-autostash",
     "--no-overwrite-ignore",
+    "--no-squash",
     "@{upstream}"
   ];
 }
