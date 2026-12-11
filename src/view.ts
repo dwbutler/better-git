@@ -2439,21 +2439,29 @@ export class GitView extends ItemView {
   }
 
   /**
-   * Whether this row's own file is on disk right now: a regular file or
-   * a symlink at the path, reached through real directories. `lstat`
-   * succeeding on the path already proves every ancestor is traversable
-   * as a directory. Any failure reads false, which sends `runReset`
-   * through the collision check rather than around it.
+   * Whether this row's own entry is on disk right now, where git will
+   * look for it: every ancestor an ordinary DIRECTORY (`lstat`, so a
+   * symlinked parent fails — `checkout --` would replace that symlink
+   * with a real folder), and SOMETHING at the leaf. The leaf may be a
+   * file, a symlink, or a directory: on a row that is not deleted, a
+   * directory at the leaf is a submodule, whose Reset must keep working.
+   * Any failure reads false, which sends `runReset` through the
+   * collision check rather than around it.
    */
-  private ownFileOnDisk(rel: string): boolean {
+  private ownEntryOnDisk(rel: string): boolean {
     const root = this.repoRoot;
     if (root === null) return false;
     try {
       if (typeof require !== "function") return false;
       const fs = require("node:fs") as typeof import("node:fs");
       const nodePath = require("node:path") as typeof import("node:path");
-      const stat = fs.lstatSync(nodePath.join(root, rel));
-      return stat.isFile() || stat.isSymbolicLink();
+      const touched = restoreTouchedPaths(rel);
+      if (touched.length === 0) return false;
+      for (const p of touched) {
+        const stat = fs.lstatSync(nodePath.join(root, p));
+        if (p !== rel && !stat.isDirectory()) return false;
+      }
+      return true;
     } catch {
       return false;
     }
@@ -2795,7 +2803,7 @@ export class GitView extends ItemView {
    *
    * WHICH CASE THIS IS IS DECIDED LIVE, from the filesystem, not from the
    * cached status: a deleted row is always checked, and any other row is
-   * checked unless its own file is on disk right now (`ownFileOnDisk`).
+   * checked unless its own entry is on disk right now (`ownEntryOnDisk`).
    * A status-based choice would miss a file deleted, and a file put
    * where its folder was, after the last refresh — the reset would then
    * run unchecked. `resetRecreatesFile` is the same question asked of
@@ -2811,7 +2819,7 @@ export class GitView extends ItemView {
         () => this.configGeneration,
         async () => {
           const recreates =
-            change.kind === "deleted" || !this.ownFileOnDisk(change.path);
+            change.kind === "deleted" || !this.ownEntryOnDisk(change.path);
           if (recreates && (await this.refuseUnlessClear(change, runner))) {
             return;
           }

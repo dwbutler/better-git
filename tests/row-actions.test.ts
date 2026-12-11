@@ -888,6 +888,45 @@ describe("staged-deletion reset — a PURE git operation", () => {
     rmSync(root, { recursive: true, force: true });
   });
 
+  it("a modified SUBMODULE (a folder at the leaf) resets without a probe", async () => {
+    // On a row that is not deleted, a folder at the path is the
+    // submodule itself, not an obstruction.
+    const root = mkdtempSync(join(tmpdir(), "bg-reset-"));
+    mkdirSync(join(root, "sub"));
+    const h = makeView({ repoRoot: root });
+    runRowAction(h.view, RESET_ITEM, {
+      path: "sub",
+      kind: "modified",
+      area: "unstaged"
+    });
+    confirmLastModal();
+    await h.settle();
+    expect(h.calls.git).toEqual([["checkout", "--", "sub"]]);
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("a MODIFIED row reached through a SYMLINKED parent is checked live", async () => {
+    // `checkout --` would replace the symlink `notes` with a real folder,
+    // so a file found through it does not count as the row's own.
+    const root = mkdtempSync(join(tmpdir(), "bg-reset-"));
+    mkdirSync(join(root, "elsewhere"));
+    writeFileSync(join(root, "elsewhere/a.md"), "THERE\n");
+    symlinkSync(join(root, "elsewhere"), join(root, "notes"));
+    const h = makeView({ repoRoot: root });
+    Notice.clear();
+    runRowAction(h.view, RESET_ITEM, {
+      path: "notes/a.md",
+      kind: "modified",
+      area: "unstaged"
+    });
+    confirmLastModal();
+    await h.settle();
+    expect(h.calls.git[0][0]).toBe("ls-files");
+    expect(h.calls.git.some((a) => a[0] === "checkout")).toBe(false);
+    expect(Notice.messages[0]).toContain("notes exists and is not a folder");
+    rmSync(root, { recursive: true, force: true });
+  });
+
   it("a staged MODIFICATION's reset still never touches the index", async () => {
     // The no-unstage guarantee, asserted at the dispatch rather than
     // only at the argv builder: a staged-only row's reset is a checkout

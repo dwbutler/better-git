@@ -448,7 +448,9 @@ write, immediately before the destructive command** —
 before `restoreStagedDeletionArgs` and by `runReset()` before `resetArgs`
 whenever that reset brings a missing file back. `runReset()` decides that
 from the disk too, not the cached status: a deleted row is always
-checked, and any other row unless its own file is there right now. The
+checked, and any other row unless its own entry is there right now,
+under parent folders that are real folders (a submodule's folder counts
+as its entry). The
 check runs after the queue has drained ahead of it, against the **live**
 filesystem, consulting `recreatedPaths` not at all.
 The ancestor walk runs there too: it is one check over the whole path
@@ -634,11 +636,11 @@ needed.
 A permissions error is the case this rule exists for: *"we could not
 look"* must never be reported as *"nothing is there"*.
 
-**The same combined check shapes the menu.** `probeDeletions()`
-runs it for every deletion, staged or unstaged, during the refresh, so a case-only or
-ancestor collision withholds the Reset item rather than offering one
-whose modal says there is nothing there to discard and which the
-execution-time guard then refuses.
+**The same combined check shapes the menu.** `probeDeletions()` runs it
+for every deletion, staged or unstaged, during the refresh, so a
+case-only or ancestor collision withholds the Reset item rather than
+offering one whose modal says there is nothing there to discard and
+which the execution-time guard then refuses.
 
 **What a test on a case-sensitive volume can and cannot prove.** The
 fixture sets `core.ignorecase=true` explicitly rather than inheriting it
@@ -733,8 +735,10 @@ only entries under it that matter — those beneath the leaf — the leaf's
 own pathspec already asks for. An ancestor that is absent, a file, a
 symlink, or could not be checked stays in. The `lstat` walk re-checks
 every ancestor live after the probe, so a directory replaced by a file
-in between is still caught. **The count is per chunk, not per refresh** — stating it as
-a flat "one call" would be an overstatement. Each row then reads its own
+in between is still caught.
+
+**The count is per chunk, not per refresh** — stating it as a flat "one
+call" would be an overstatement. Each row then reads its own
 answer out of the single result set (`probeVerdictFromSet`), and every
 rule there is keyed on that row's own path and its own ancestors, so one
 row's entries cannot be misattributed to another's.
