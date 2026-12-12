@@ -10,8 +10,11 @@ word-level diff).
 pixels wide, so a wider capture is scaled down until the diff text is
 unreadable.
 
-**How the README shows them.** With `<picture>`, so GitHub serves the dark
-pair to readers in dark mode, and with absolute
+**How the README shows them.** Both themes, stacked: each light image with
+its dark one directly below it, so every reader sees both whatever their
+own theme. (A `<picture>` switching on `prefers-color-scheme` showed each
+reader only one; side by side, each would be half the README's width and
+the diff text unreadable.) They use absolute
 `raw.githubusercontent.com/dwbutler/better-git/main/...` URLs, so they also
 resolve where the README is rendered outside GitHub, such as Obsidian's
 community-plugin browser. A new image therefore shows up only once it is on
