@@ -16,10 +16,12 @@ vault — the vault itself, or a larger repository the vault sits inside:
   as files change;
 - diffs that mark the changed words inside a paragraph, not just the line;
 - a commit box, and Pull and Push buttons for a branch with an upstream.
-  Pull only ever fast-forwards: if your branch and the upstream have both
-  moved, it changes nothing and says so, and you merge or rebase in a
-  terminal;
-- optionally, pulling and pushing by themselves (see [Settings](#settings));
+  Clicking Pull only ever fast-forwards: if your branch and the upstream
+  have both moved, it changes nothing and says so;
+- optionally, keeping the branch in sync by itself: it fetches in the
+  background, pulls, merges when both sides have moved and git finds no
+  conflict, and pushes commits made anywhere — in the pane, in a terminal,
+  or by another tool (see [Settings](#settings));
 - commit history with each commit's files and diffs inline;
 - per-file Open, Reset and Remove. Reset and Remove ask first, and Remove
   sends the file to the trash (Obsidian's for files the vault indexes, the
