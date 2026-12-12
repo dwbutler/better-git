@@ -10,7 +10,9 @@ import {
 } from "obsidian";
 import {
   commitArgs,
+  fetchArgs,
   pushArgs,
+  pushDryRunArgs,
   repoInfoArgs,
   resetArgs,
   restoreStagedDeletionArgs,
@@ -19,6 +21,7 @@ import {
   showNameStatusArgs,
   stagedDiffArgs,
   statusArgs,
+  headAndUpstreamArgs,
   unpushedArgs,
   unstagedDiffArgs,
   untrackedDiffArgs,
@@ -112,12 +115,29 @@ import { ChangeArea, FileChange, GitStatus, parseStatus } from "./status";
 import { RefreshScheduler, SerialQueue, watchGitDir } from "./watcher";
 import { annotateWordDiff } from "./word-diff";
 import {
+  FETCH_FOCUS_GAP_MS,
+  FETCH_INTERVAL_MS,
   canCommit,
   executeCapturedWrite,
   executeGitPathsWrite,
+  executeFastForward,
   executeGitWrite,
+  autoPushRefusal,
+  autoSyncAction,
+  autoSyncDivergedNotice,
+  autoMergeNotice,
+  branchesPushWouldCreate,
+  executeAutoMerge,
+  uncommittedPaths,
+  scheduledPushDue,
+  executePull,
+  fetchDue,
+  pullNotice,
+  pullState,
   pushState,
-  resetKind
+  resetKind,
+  shouldAutoPush,
+  syncWhileHidden
 } from "./write";
 
 export const GIT_VIEW_TYPE = "better-git";
@@ -321,13 +341,70 @@ export class GitView extends ItemView {
    * genuinely disabled across the live refreshes that rebuild them —
    * a render-local `disabled` alone is re-enabled by the next rebuild.
    * Carrying WHICH action (not a boolean) lets a mid-action rebuild
-   * restore the right in-progress label ("Pushing…" / "Committing…") — a
+   * restore the right in-progress label ("Pushing…" / "Pulling…" /
+   * "Committing…") — a
    * push can legitimately run for many seconds and a button that looks
    * idle reads as a dead click. Stage/unstage stay outside this flag:
    * queueing several is normal use.
    */
-  private busyAction: "commit" | "push" | null = null;
+  private busyAction: "commit" | "push" | "pull" | null = null;
   private pushBtnEl: HTMLButtonElement | null = null;
+  private pullBtnEl: HTMLButtonElement | null = null;
+  /**
+   * Background sync bookkeeping (`maybeSync`). `lastFetchAttempt` is when
+   * a fetch was last STARTED, so a fetch that fails — offline is ordinary
+   * — waits the full gap like any other instead of retrying at once.
+   */
+  private lastFetchAttempt: number | null = null;
+  private syncInFlight = false;
+  /** git's message from the last background fetch, null once one succeeds. */
+  private fetchError: string | null = null;
+  /**
+   * Bumped by every clicked Pull. A background fetch that started before
+   * one and finishes after it must not write its older answer over the
+   * Pull's newer one.
+   */
+  private fetchEpoch = 0;
+  /** Set by onClose: a sync still in flight then must do nothing more. */
+  private closed = false;
+  /**
+   * The last auto-pull failure shown. An auto-pull that cannot go through
+   * is retried on every fetch, and would otherwise raise the same Notice
+   * every five minutes; it speaks again only when the reason changes.
+   */
+  private lastAutoPullFailure: string | null = null;
+  /**
+   * Same, for the scheduled push. Cleared by a successful push and by any
+   * sync that finds nothing to push, so a failure that comes back after
+   * the branch was in sync is news again.
+   */
+  private lastAutoPushFailure: string | null = null;
+  /**
+   * The last scheduled push attempted: HEAD and upstream, and when.
+   * `scheduledPushDue` keeps a push that did not go through from being
+   * retried every five minutes against the same commits.
+   */
+  private lastScheduledPush: { key: string; at: number } | null = null;
+  /**
+   * The last automatic merge that did not go through: HEAD, upstream and
+   * the uncommitted paths it saw, and when. The same attempt is not
+   * repeated until one of those changes (or the retry interval passes),
+   * so a merge the final fast-forward refuses for something the pre-check
+   * cannot see — an ignored file, a merge in progress, a lock — does not
+   * write and SIGN a new commit on every fetch.
+   */
+  private lastRefusedMerge: {
+    key: string;
+    at: number;
+    /** Keyed on the uncommitted paths too: only when THEY were in the way. */
+    withPaths: boolean;
+  } | null = null;
+  /**
+   * The upstream the "auto-sync paused" Notice was last raised for, null
+   * while the branch is not diverged. One Notice per diverged spell, not
+   * one per fetch or per new commit.
+   */
+  private divergedNoticeFor: string | null = null;
 
   /** Loaded commit pages, newest first. */
   private commits: Commit[] = [];
@@ -400,6 +477,7 @@ export class GitView extends ItemView {
   }
 
   async onOpen(): Promise<void> {
+    this.closed = false;
     this.contentEl.addClass("dgit");
     const root = this.contentEl.createDiv({ cls: "dgit-root" });
     this.headerEl = root.createDiv({ cls: "dgit-header" });
@@ -491,7 +569,16 @@ export class GitView extends ItemView {
     // — vault events only fire for files Obsidian indexes, so a change to
     // e.g. `.obsidian/**` reaches the pane through this channel or the
     // git-dir watch, never through `vault.on("modify")`.
-    this.registerDomEvent(window, "focus", () => this.scheduler.trigger());
+    this.registerDomEvent(window, "focus", () => {
+      this.scheduler.trigger();
+      this.maybeSync(FETCH_FOCUS_GAP_MS);
+    });
+    // The background fetch's own clock. It ticks every minute and
+    // `fetchDue` decides, so a pane opened before its first status, or a
+    // setting switched on later, is picked up without special wiring.
+    this.registerInterval(
+      window.setInterval(() => this.maybeSync(FETCH_INTERVAL_MS), 60_000)
+    );
     this.registerDomEvent(
       this.contentEl.ownerDocument,
       "visibilitychange",
@@ -504,6 +591,7 @@ export class GitView extends ItemView {
   }
 
   async onClose(): Promise<void> {
+    this.closed = true;
     this.scheduler.detach();
     this.unwatchGit?.();
     this.unwatchGit = null;
@@ -535,6 +623,13 @@ export class GitView extends ItemView {
     this.commitDetailError = null;
     this.selectedCommitFile = null;
     this.unpushed = new Set();
+    this.lastFetchAttempt = null;
+    this.fetchError = null;
+    this.lastAutoPullFailure = null;
+    this.lastAutoPushFailure = null;
+    this.lastScheduledPush = null;
+    this.lastRefusedMerge = null;
+    this.divergedNoticeFor = null;
     this.folderOverrides = new Map();
 
     const candidate = this.resolveCandidatePath();
@@ -739,6 +834,10 @@ export class GitView extends ItemView {
       this.selected = null;
     }
     this.render();
+    // The first status is what tells the pane there is an upstream to
+    // fetch from, so the opening fetch starts here. Every later call is a
+    // no-op until the interval has passed.
+    this.maybeSync(FETCH_INTERVAL_MS);
     // Reconcile the commit list against the (possibly moved) tip on
     // every refresh — with one unified list there is no hidden tab left
     // to defer this to, and the dirty-count badge and the commits must
@@ -912,6 +1011,7 @@ export class GitView extends ItemView {
     this.commitInputEl = null;
     this.commitBtnEl = null;
     this.pushBtnEl = null;
+    this.pullBtnEl = null;
     this.histObserver?.disconnect();
     this.histObserver = null;
     this.headerEl.empty();
@@ -1030,7 +1130,7 @@ export class GitView extends ItemView {
     });
   }
 
-  /** Header upstream group: ahead/behind counts and the Push button. */
+  /** Header upstream group: ahead/behind counts, then Pull and Push. */
   private renderUpstream(container: HTMLElement): void {
     if (this.repoError || !this.status) return;
     const group = container.createSpan({ cls: "dgit-upstream" });
@@ -1070,10 +1170,34 @@ export class GitView extends ItemView {
         group.createSpan({
           cls: "dgit-count dgit-count--behind",
           text: `↓${ab.behind}`,
-          title: `${ab.behind} commit(s) behind ${upstream} (display only)`
+          title: `${ab.behind} commit(s) to pull from ${upstream}`
         });
       }
     }
+    if (this.fetchError !== null && upstream !== null) {
+      // Without this a pane that cannot reach the remote would go on
+      // reading "up to date" with nothing to say the count is stale.
+      group.createSpan({
+        cls: "dgit-upstream-note dgit-upstream-note--stale",
+        text: "fetch failed",
+        title: `The last background fetch failed, so the counts may be out of date: ${this.fetchError}`
+      });
+    }
+
+    const pull = pullState(upstream, ab);
+    const pullBtn = group.createEl("button", {
+      cls: "dgit-pull",
+      text: this.busyAction === "pull" ? "Pulling…" : "Pull",
+      attr: { "aria-label": "Pull from upstream (fast-forward only)" }
+    });
+    pullBtn.disabled = !pull.enabled || this.busyAction !== null;
+    pullBtn.title = pull.enabled
+      ? "Fast-forward to the upstream. Never merges or rebases."
+      : pull.reason === "no_upstream"
+        ? "No upstream configured"
+        : "The upstream branch no longer exists";
+    pullBtn.addEventListener("click", () => this.runPull());
+    this.pullBtnEl = pullBtn;
 
     const btn = group.createEl("button", {
       cls: "dgit-push",
@@ -3181,6 +3305,7 @@ export class GitView extends ItemView {
       this.commitBtnEl.setText("Committing…");
     }
     const progress = new Notice("Committing…", 0);
+    let committed = false;
     void this.writes.run(async () => {
       try {
         await executeCapturedWrite(
@@ -3199,6 +3324,7 @@ export class GitView extends ItemView {
               // user's own new typing), never a message already in
               // history.
               this.lastAppliedPrefill = null;
+              committed = true;
               new Notice("Committed");
               // Commit-boundary signal for any other plugin that wants
               // to know a commit landed. Namespaced; carries no
@@ -3229,11 +3355,37 @@ export class GitView extends ItemView {
           );
         }
         this.scheduler.trigger();
+        // Auto-push rides the ordinary Push path — same queue, same
+        // button state, same Notices — so it can fail in no way a click
+        // could not. Decided on the status from BEFORE the commit, which
+        // is all there is here: only its upstream matters, and a commit
+        // does not change that.
+        if (
+          committed &&
+          shouldAutoPush(
+            this.plugin.settings,
+            this.status?.upstream ?? null,
+            this.status?.ab ?? null
+          )
+        ) {
+          this.runPush("after-commit");
+        }
       }
     });
   }
 
-  private runPush(): void {
+  /**
+   * `mode` says who asked. A push nobody clicked — `after-commit`, which
+   * follows a commit made in the pane, or `scheduled`, the background
+   * clock's — first runs the push as a dry run, and stops if that push
+   * would create a branch on the remote; a clicked Push never asks,
+   * creating the branch is what that click means. Their failures are
+   * prefixed `Auto-push:`. The scheduled one also raises no progress
+   * Notice and says each failure once, not on every retry.
+   */
+  private runPush(mode: "click" | "after-commit" | "scheduled" = "click"): void {
+    const auto = mode !== "click";
+    const scheduled = mode === "scheduled";
     const runner = this.runner;
     const generation = this.configGeneration;
     if (!runner || this.busyAction !== null) return;
@@ -3245,10 +3397,16 @@ export class GitView extends ItemView {
       this.pushBtnEl.setText("Pushing…");
     }
     const upstream = this.status?.upstream;
-    const progress = new Notice(
-      upstream ? `Pushing to ${upstream}…` : "Pushing…",
-      0
-    );
+    // Nobody is waiting on a scheduled push, and it may run while the
+    // window is in the background: no sticky progress Notice for it.
+    const progress = scheduled
+      ? null
+      : new Notice(upstream ? `Pushing to ${upstream}…` : "Pushing…", 0);
+    const fail = (text: string): void => {
+      const said = auto ? `Auto-push: ${text}` : text;
+      if (!scheduled || said !== this.lastAutoPushFailure) new Notice(said);
+      if (scheduled) this.lastAutoPushFailure = said;
+    };
     void this.writes.run(async () => {
       try {
         await executeCapturedWrite(
@@ -3257,25 +3415,47 @@ export class GitView extends ItemView {
           async () => {
             // Own budget: a push moves packs over a network; the read
             // timeout would kill a legitimately slow one mid-transfer.
-            const res = await runner.run(pushArgs(), [0], SLOW_TIMEOUT_MS);
+            let res = auto
+              ? await runner.run(pushDryRunArgs(), [0], SLOW_TIMEOUT_MS)
+              : null;
+            if (res !== null && res.ok) {
+              const refusal = autoPushRefusal(
+                branchesPushWouldCreate(res.stdout)
+              );
+              if (refusal !== null) {
+                fail(refusal);
+                return;
+              }
+              res = null;
+            }
+            // A dry run that FAILED is the answer: the real push would
+            // fail the same way, and pushing after "could not ask" is
+            // how a branch gets recreated on a flaky connection. It
+            // falls through to the failure Notices below.
+            if (res === null) {
+              res = await runner.run(pushArgs(), [0], SLOW_TIMEOUT_MS);
+            }
             // Failures surface git's own words; the plugin never prompts
             // for credentials (GIT_TERMINAL_PROMPT=0) — interactive auth
             // belongs in the user's terminal.
             if (res.ok) {
-              new Notice("Pushed");
+              this.lastAutoPushFailure = null;
+              // Not "to <upstream>": under remote.pushDefault or
+              // push.default=current the push may write elsewhere.
+              new Notice(scheduled ? "Auto-pushed" : "Pushed");
             } else if (res.kind === "timeout") {
-              new Notice(
+              fail(
                 "Push timed out — it may still have completed; check in a terminal."
               );
             } else {
-              new Notice(`Push failed: ${res.message}`);
+              fail(`Push failed: ${res.message}`);
             }
           },
           () =>
             new Notice("Git write cancelled because the repository changed.")
         );
       } finally {
-        progress.hide();
+        progress?.hide();
         this.busyAction = null;
         // Same immediate label restore as runCommit; the button stays
         // disabled until the refresh recomputes push state.
@@ -3283,6 +3463,241 @@ export class GitView extends ItemView {
         this.scheduler.trigger();
       }
     });
+  }
+
+  private runPull(): void {
+    const runner = this.runner;
+    const generation = this.configGeneration;
+    if (!runner || this.busyAction !== null) return;
+    this.busyAction = "pull";
+    // Same immediate-reaction contract as runPush.
+    if (this.pullBtnEl) {
+      this.pullBtnEl.disabled = true;
+      this.pullBtnEl.setText("Pulling…");
+    }
+    const upstream = this.status?.upstream ?? null;
+    const progress = new Notice(
+      upstream ? `Pulling from ${upstream}…` : "Pulling…",
+      0
+    );
+    void this.writes.run(async () => {
+      try {
+        await executeCapturedWrite(
+          generation,
+          () => this.configGeneration,
+          async () => {
+            const outcome = await executePull(
+              (args) => runner.run(args),
+              (args) => runner.run(args, [0], SLOW_TIMEOUT_MS)
+            );
+            // A pull the user asked for always answers, and whatever it
+            // says supersedes an earlier auto-pull complaint.
+            this.lastAutoPullFailure = null;
+            // The header's "fetch failed" follows this pull's own fetch:
+            // cleared unless that is the half that failed.
+            this.fetchEpoch++;
+            const fetchFailed =
+              (outcome.kind === "failed" || outcome.kind === "timeout") &&
+              outcome.during === "fetch";
+            this.fetchError = !fetchFailed
+              ? null
+              : outcome.kind === "failed"
+                ? outcome.message
+                : "git fetch timed out";
+            new Notice(pullNotice(outcome, upstream));
+          },
+          () =>
+            new Notice("Git write cancelled because the repository changed.")
+        );
+      } finally {
+        progress.hide();
+        this.busyAction = null;
+        if (this.pullBtnEl) this.pullBtnEl.setText("Pull");
+        this.scheduler.trigger();
+      }
+    });
+  }
+
+  /**
+   * The background half: fetch, and — only if the user switched them on —
+   * fast-forward or push (`autoSyncAction`). Called from three clocks (the minute tick, window
+   * focus, the end of a refresh); `gapMs` is how long since the last
+   * fetch that caller insists on, and everything else that could make
+   * this the wrong moment is checked here.
+   *
+   * THE FETCH RUNS OUTSIDE THE WRITE QUEUE. It moves remote-tracking
+   * refs and nothing a queued write reads, and it can hang for as long as
+   * the network likes — an unreachable remote, an SSH agent waiting for a
+   * touch. Inside the queue every Stage and Commit clicked meanwhile
+   * would wait behind a fetch nobody asked for. Only the fast-forward,
+   * which does change the branch and the files, is queued.
+   *
+   * It is deliberately silent about a fetch that fails: being offline is
+   * ordinary, and the header says "fetch failed" instead of a Notice
+   * every five minutes.
+   */
+  private maybeSync(gapMs: number): void {
+    const runner = this.runner;
+    const generation = this.configGeneration;
+    if (!runner || this.syncInFlight || this.busyAction !== null) return;
+    if (!this.plugin.settings.backgroundFetch) return;
+    // No upstream, nothing to compare against — and no reason to touch
+    // the network for a repository that has never been given a remote.
+    if (!this.status || this.status.upstream === null) return;
+    if (
+      this.contentEl.ownerDocument.hidden &&
+      !syncWhileHidden(this.plugin.settings)
+    )
+      return;
+    const now = Date.now();
+    if (!fetchDue(now, this.lastFetchAttempt, gapMs)) return;
+    this.lastFetchAttempt = now;
+    this.syncInFlight = true;
+    const epoch = this.fetchEpoch;
+    void (async () => {
+      const fetched = await runner.run(fetchArgs(), [0], SLOW_TIMEOUT_MS);
+      if (this.closed || generation !== this.configGeneration) return;
+      if (epoch === this.fetchEpoch) {
+        this.fetchError = fetched.ok ? null : fetched.message;
+      }
+      const { autoPull, autoPush } = this.plugin.settings;
+      if (!fetched.ok || !(autoPull || autoPush)) return;
+      let pushDue = false;
+      await this.writes.run(() =>
+        executeCapturedWrite(
+          generation,
+          () => this.configGeneration,
+          async () => {
+            // The pane may have closed while this waited its turn.
+            if (!this.closed) pushDue = await this.autoSync(runner);
+          },
+          () => {}
+        )
+      );
+      // The push goes through the ordinary Push path — its own queue
+      // slot, button state and dry run — so a scheduled push can fail in
+      // no way a click could not. A commit or pull the user started in
+      // the meantime holds busyAction, and runPush then does nothing; the
+      // next fetch asks again.
+      if (pushDue && !this.closed && generation === this.configGeneration) {
+        this.runPush("scheduled");
+      }
+    })()
+      // Nothing in here is worth an unhandled rejection: the next tick
+      // simply tries again.
+      .catch(() => undefined)
+      .finally(() => {
+        this.syncInFlight = false;
+        this.scheduler.trigger();
+      });
+  }
+
+  /**
+   * The queued half of a background sync. Decided on a status read HERE,
+   * after the fetch and inside the queue: the pane's cached status
+   * predates the fetch, and a commit may have been queued ahead of this.
+   * Pulls in place; returns true when the caller should push.
+   */
+  private async autoSync(runner: GitRunner): Promise<boolean> {
+    const settings = this.plugin.settings;
+    const res = await runner.run(statusArgs());
+    if (!res.ok) return false;
+    const parsed = parseStatus(res.stdout);
+    if (!parsed.ok) return false;
+    const action = autoSyncAction(settings, parsed.status);
+    const { upstream, ab } = parsed.status;
+    if (action === "diverged" && upstream !== null && ab !== null) {
+      if (this.divergedNoticeFor !== upstream) {
+        new Notice(autoSyncDivergedNotice(upstream, ab));
+      }
+      this.divergedNoticeFor = upstream;
+    } else {
+      this.divergedNoticeFor = null;
+    }
+    if (action !== "push" && action !== "merge") {
+      // Nothing to push: a push failure, if it comes back later, is news.
+      // (A merge is followed by a push, whose failure is still the same
+      // news while merges keep coming.)
+      this.lastAutoPushFailure = null;
+      this.lastScheduledPush = null;
+    }
+    if (action !== "merge") this.lastRefusedMerge = null;
+    if (action !== "pull" && action !== "merge") {
+      // Whatever was refused before is no longer what is happening, so
+      // the same refusal, if it comes back, is news again.
+      this.lastAutoPullFailure = null;
+    }
+    if (action === "push") return this.claimScheduledPush(runner);
+    if (action === "merge" && upstream !== null) {
+      const local = uncommittedPaths(parsed.status);
+      const tips = await runner.run(headAndUpstreamArgs());
+      if (!tips.ok) return false;
+      // A refusal over uncommitted paths is retried when those change; any
+      // other (a conflict, or a fast-forward refused for something status
+      // does not list) only when HEAD or the upstream does — in a vault
+      // that is always being edited, the paths change every fetch.
+      const tipsKey = tips.stdout.trim();
+      const pathsKey = `${tipsKey}\n${[...local].sort().join("\0")}`;
+      const last = this.lastRefusedMerge;
+      const now = Date.now();
+      if (!scheduledPushDue(last, last?.withPaths ? pathsKey : tipsKey, now)) {
+        return false;
+      }
+      const outcome = await executeAutoMerge(
+        (args, codes) => runner.run(args, codes),
+        (args) => runner.run(args, [0], SLOW_TIMEOUT_MS),
+        upstream,
+        local
+      );
+      const text = autoMergeNotice(outcome, upstream);
+      if (outcome.kind !== "merged") {
+        const withPaths = outcome.kind === "in_the_way";
+        this.lastRefusedMerge = {
+          key: withPaths ? pathsKey : tipsKey,
+          at: now,
+          withPaths
+        };
+        if (text !== this.lastAutoPullFailure) new Notice(text);
+        this.lastAutoPullFailure = text;
+        return false;
+      }
+      this.lastRefusedMerge = null;
+      this.lastAutoPullFailure = null;
+      new Notice(text);
+      // Now only ahead: push in this same cycle rather than five minutes
+      // from now.
+      return settings.autoPush ? this.claimScheduledPush(runner) : false;
+    }
+    if (action !== "pull") return false;
+    const outcome = await executeFastForward(
+      (args) => runner.run(args),
+      (args) => runner.run(args, [0], SLOW_TIMEOUT_MS)
+    );
+    if (outcome.kind === "pulled") {
+      this.lastAutoPullFailure = null;
+      new Notice(pullNotice(outcome, upstream));
+    } else if (outcome.kind === "up_to_date") {
+      this.lastAutoPullFailure = null;
+    } else {
+      const text = `Auto-pull: ${pullNotice(outcome, upstream)}`;
+      if (text !== this.lastAutoPullFailure) new Notice(text);
+      this.lastAutoPullFailure = text;
+    }
+    return false;
+  }
+
+  /**
+   * Record a scheduled push for HEAD and the upstream as they stand, and
+   * say whether it is due (`scheduledPushDue`).
+   */
+  private async claimScheduledPush(runner: GitRunner): Promise<boolean> {
+    const tips = await runner.run(headAndUpstreamArgs());
+    if (!tips.ok) return false;
+    const key = tips.stdout.trim();
+    const now = Date.now();
+    if (!scheduledPushDue(this.lastScheduledPush, key, now)) return false;
+    this.lastScheduledPush = { key, at: now };
+    return true;
   }
 
   private runWrite(label: "Stage" | "Unstage", change: FileChange): void {

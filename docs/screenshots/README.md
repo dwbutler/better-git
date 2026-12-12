@@ -10,8 +10,11 @@ word-level diff).
 pixels wide, so a wider capture is scaled down until the diff text is
 unreadable.
 
-**How the README shows them.** With `<picture>`, so GitHub serves the dark
-pair to readers in dark mode, and with absolute
+**How the README shows them.** Both themes, stacked: each light image with
+its dark one directly below it, so every reader sees both whatever their
+own theme. (A `<picture>` switching on `prefers-color-scheme` showed each
+reader only one; side by side, each would be half the README's width and
+the diff text unreadable.) They use absolute
 `raw.githubusercontent.com/dwbutler/better-git/main/...` URLs, so they also
 resolve where the README is rendered outside GitHub, such as Obsidian's
 community-plugin browser. A new image therefore shows up only once it is on
@@ -30,7 +33,9 @@ are private. The screenshots use an invented demo vault:
    file. `.obsidian/` goes in `.git/info/exclude` so it never shows as a
    change.
 2. A local bare repo as `origin`, pushed two commits behind, so the header
-   shows `↑2` and an active Push.
+   shows `↑2` beside the Pull and Push buttons. Leave the three sync
+   switches at their defaults (background fetch on, automatic pull and
+   push off), or the pane pushes the demo's two commits by itself.
 3. `mkdir -p <demo vault>/.obsidian` (the deploy refuses a folder without
    one), deploy Better Git into it (`npm run deploy -- <demo vault>`), and
    open it as a vault. `obsidian://open?path=` does not open an unknown folder; from
@@ -39,7 +44,10 @@ are private. The screenshots use an invented demo vault:
    does. Then, from inside the demo vault, turn community plugins on
    (`app.plugins.setEnable(true)`), `app.plugins.loadManifests()`, and
    `app.plugins.enablePluginAndSave("better-git")`.
-4. Collapse both sidebars, close other tabs, size the window to 960×720
+4. Open the pane in the main area, not a sidebar:
+   `app.workspace.getLeaf(false).setViewState({type: "better-git", active: true})`
+   (the Open Git command may put it in the collapsed right sidebar).
+   Collapse both sidebars, close other tabs, size the window to 960×720
    (`require("electron").remote.getCurrentWindow().setSize(...)`), and inject
    a `<style>` hiding `.workspace-ribbon.mod-primary`, `.status-bar` and
    `body ::-webkit-scrollbar`. Narrow the history columns through the
@@ -55,3 +63,7 @@ are private. The screenshots use an invented demo vault:
    `obsidian dev:screenshot`: that one captures at 1×, and when the window is
    behind another one it returns a stale frame.
    Dark/light: `app.changeTheme("obsidian")` / `app.changeTheme("moonstone")`.
+
+`obsidian eval` prints nothing for an expression that awaits more than a
+moment, though the code still runs. Click and wait in separate calls, and
+read state back with short expressions.

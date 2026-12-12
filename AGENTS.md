@@ -100,15 +100,27 @@ directions.
 
 - **Desktop only.** `manifest.json` sets `isDesktopOnly: true`. Node and
   Electron APIs are fine here; the plugin cannot run on mobile.
-- **Git is the source of truth.** The plugin has no settings and writes no
-  `data.json`. The only thing it persists is pane layout (rail widths, list
-  open/closed) in `localStorage`, keyed by vault name. Every refresh re-reads
+- **Git is the source of truth.** The plugin's only settings are the three
+  remote switches (background fetch, auto-pull, auto-push) in `data.json`;
+  the repository itself is never a setting. Pane layout (rail widths, list
+  open/closed) lives in `localStorage`, keyed by vault name. Every refresh re-reads
   git; nothing is updated optimistically.
 - **The two destructive row actions confirm first** — Reset changes and
   Remove file — in a modal with Cancel focused. Nothing unlinks a file:
   removal goes to Obsidian's trash (`FileManager.trashFile`) for a file the
   vault indexes, otherwise to the system trash (Electron `shell.trashItem`).
-  Stage, unstage, commit and push do not confirm.
+  Stage, unstage, commit, pull and push do not confirm.
+- **A pull never leaves a conflict, rebases, or touches uncommitted
+  work.** A clicked Pull only fast-forwards: `git fetch` then
+  `fastForwardArgs()` (a `merge --ff-only` with the flags and config
+  overrides that keep it one), never `git pull`. The automatic pull also
+  merges a diverged branch (`executeAutoMerge()`, owner's decision of
+  2026-12-12, for vaults that agents commit to), but only when git's
+  in-memory `merge-tree` reports no conflict and no incoming path has
+  uncommitted changes; the merge commit (signed per `commit.gpgSign`) is
+  then reached through that same `fastForwardArgs()`. Neither can start a
+  rebase, leave a conflict, or replace an untracked or ignored file. Every
+  flag there is load-bearing and has a test; do not loosen it.
 - **No private content in tests or fixtures.** Test data is invented. This repo
   is public, and a fixture copied from a real vault publishes that vault.
 - **Keep dependencies minimal.** Prefer Obsidian APIs and plain TypeScript.

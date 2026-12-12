@@ -254,6 +254,183 @@ export function pushArgs(): string[] {
 }
 
 /**
+ * Bare `git fetch` — the current branch's upstream remote, exactly what
+ * the user's own `git fetch` would do. It moves remote-tracking refs and
+ * nothing else: no file in the working tree, no local branch. No
+ * `--prune`, no `--all`, no remote name, for the same reason Push names
+ * none.
+ */
+export function fetchArgs(): string[] {
+  return ["fetch"];
+}
+
+/**
+ * An environment variable the runner always sets to the empty string, so
+ * a command can hand git an empty config value through `--config-env`.
+ */
+export const EMPTY_VALUE_ENV = "BETTER_GIT_EMPTY";
+
+/** The full ref HEAD points at (`refs/heads/main`); fails when detached. */
+export function headRefArgs(): string[] {
+  return ["symbolic-ref", "--quiet", "HEAD"];
+}
+
+/**
+ * What a bare `git push` WOULD do, without doing it, in the porcelain
+ * format: one tab-separated line per ref, led by a flag character. The
+ * automatic push reads it for the `*` flag — a ref the push would create.
+ * Asking the push itself, rather than looking up the upstream, covers
+ * every way a push can be pointed somewhere else (`push.default`,
+ * `remote.pushDefault`, a `pushurl`) in one round trip.
+ */
+export function pushDryRunArgs(): string[] {
+  return ["push", "--dry-run", "--porcelain"];
+}
+
+/** HEAD and the upstream, one sha per line. */
+export function headAndUpstreamArgs(): string[] {
+  return ["rev-parse", "HEAD", "@{upstream}"];
+}
+
+/**
+ * The second half of the pane's pull: after a fetch, move the branch to
+ * its upstream, FAST-FORWARD ONLY. A fast-forward moves the branch to
+ * commits that already contain everything local, so it cannot produce a
+ * merge conflict; when the branch has diverged git refuses and changes
+ * nothing.
+ *
+ * It is `fetch` + `merge`, not `git pull`, for one flag `pull` does not
+ * accept:
+ *
+ * - `--no-overwrite-ignore` — by default a fast-forward silently
+ *   REPLACES an untracked file that is ignored when an incoming commit
+ *   adds one at that path. Nothing holds the old bytes. With the flag git
+ *   refuses, as it already does for an untracked file that is not
+ *   ignored.
+ * - `--no-autostash` — with `merge.autoStash=true` git would stash
+ *   uncommitted edits, fast-forward, and re-apply the stash, and that
+ *   re-apply CAN conflict. Without it git refuses up front when an
+ *   incoming commit touches a file with uncommitted edits.
+ *
+ * - `--no-squash` — a `--squash` in the branch's merge options would
+ *   change the index and the files and leave HEAD where it was.
+ *
+ * `merge` cannot rebase whatever `pull.rebase` says, which is the other
+ * thing using it buys.
+ *
+ * TWO CONFIG OVERRIDES RIDE IN FRONT, because `--ff-only` alone is not
+ * the last word: a merge STRATEGY that cannot fast-forward (`ours`) makes
+ * git drop `--ff-only` and write a real merge commit, exit 0. A strategy
+ * can arrive from `pull.twohead` or from `branch.<name>.mergeoptions`,
+ * and one given on the command line only adds to the list. So both
+ * sources are overridden for this one command: the default strategy is
+ * named outright, and the branch's merge options are emptied.
+ *
+ * The branch override is `--config-env`, not `-c`, because a branch name
+ * may contain `=`: `-c branch.a=b.mergeoptions=` is split at the FIRST
+ * `=` and sets a key that does not exist (measured on git 2.56), while
+ * `--config-env` splits at the last. Its value comes from
+ * `EMPTY_VALUE_ENV`, which the runner sets to the empty string.
+ *
+ * `headRef` is HEAD's full ref (`refs/heads/main`), or null when
+ * detached — no branch, so no branch options to empty.
+ *
+ * `target` is what to fast-forward to: the upstream for a pull, or the
+ * merge commit `executeAutoMerge` has just written on top of HEAD.
+ */
+export function fastForwardArgs(
+  headRef: string | null,
+  target: string = "@{upstream}"
+): string[] {
+  const config = ["-c", "pull.twohead=ort"];
+  const prefix = "refs/heads/";
+  if (headRef !== null && headRef.startsWith(prefix)) {
+    config.push(
+      `--config-env=branch.${headRef.slice(prefix.length)}.mergeoptions=${EMPTY_VALUE_ENV}`
+    );
+  }
+  return [
+    ...config,
+    "merge",
+    "--ff-only",
+    "--no-autostash",
+    "--no-overwrite-ignore",
+    "--no-squash",
+    target
+  ];
+}
+
+/**
+ * Merge two commits IN MEMORY: git writes the merged tree to the object
+ * store and touches no file, no index entry and no ref. Exit 0 is a clean
+ * merge, exit 1 a conflicted one. With `-z --name-only --no-messages` the
+ * output is the tree id, then each conflicted path, NUL-terminated.
+ */
+export function mergeTreeArgs(head: string, upstream: string): string[] {
+  return [
+    "merge-tree",
+    "--write-tree",
+    "-z",
+    "--name-only",
+    "--no-messages",
+    head,
+    upstream
+  ];
+}
+
+/** The paths that differ between two trees or commits, NUL-separated. */
+export function changedPathsArgs(from: string, to: string): string[] {
+  return ["diff", "--name-only", "-z", "--no-renames", from, to];
+}
+
+/** HEAD's commit id, nothing else. */
+export function headArgs(): string[] {
+  return ["rev-parse", "--verify", "HEAD"];
+}
+
+/**
+ * Whether merges here must check the incoming commits' signatures. A real
+ * `git merge` would; the automatic merge cannot (`merge-tree` checks
+ * nothing), so with this on it stands aside. Exit 1 means "not set".
+ */
+export function verifySignaturesArgs(): string[] {
+  return ["config", "--type=bool", "--get", "merge.verifySignatures"];
+}
+
+/**
+ * Whether this repository signs its commits. `commit-tree` is plumbing and
+ * does NOT read `commit.gpgSign` the way `git commit` does, so the caller
+ * asks and passes `-S` itself. Exit 1 means "not set".
+ */
+export function signCommitsArgs(): string[] {
+  return ["config", "--type=bool", "--get", "commit.gpgSign"];
+}
+
+/**
+ * Write a two-parent merge commit for `tree`, signed when `sign`. Like
+ * any commit-tree, it moves no ref; the caller fast-forwards onto it.
+ */
+export function commitTreeArgs(
+  tree: string,
+  head: string,
+  upstream: string,
+  message: string,
+  sign: boolean
+): string[] {
+  return [
+    "commit-tree",
+    ...(sign ? ["-S"] : []),
+    tree,
+    "-p",
+    head,
+    "-p",
+    upstream,
+    "-m",
+    message
+  ];
+}
+
+/**
  * Full message (subject + body, %B verbatim) of one commit for the
  * History detail pane. `-s` suppresses the diff; the message loads per
  * selection, never in the list page.
