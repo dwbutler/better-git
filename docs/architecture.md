@@ -1084,9 +1084,13 @@ ahead. Everything below is about the other direction.
 
 ### Pull only fast-forwards
 
-**No pull from this pane — clicked or automatic — can start a merge, start
-a rebase, or leave a conflict.** A pull is two commands, `fetchArgs()`
-then `fastForwardArgs()` (`commands.ts`):
+**No pull from this pane — clicked or automatic — can start a rebase,
+leave a conflict, or touch uncommitted work.** A clicked pull cannot
+merge either. The one exception is the automatic pull on a **diverged**
+branch, which merges through the guarded path described in *Automatic
+merge* below — and even that ends in the fast-forward described here. A
+pull is two commands, `fetchArgs()` then `fastForwardArgs()`
+(`commands.ts`):
 
 ```
 git fetch
@@ -1226,16 +1230,18 @@ fetch there is nothing new to pull. After a successful background fetch,
 a queued operation re-reads status and runs `executeFastForward()` — the
 same second half a clicked Pull runs, with no second fetch — only if
 `autoSyncAction()` (`write.ts`) says `pull`: an upstream, **behind and
-not ahead**, and no conflicted rows. A diverged branch is never
-auto-pulled; see *A diverged branch pauses both* below.
+not ahead**, and no conflicted rows. Ahead **and** behind, it says
+`merge` instead; see *Automatic merge* below.
 
 The status is re-read there, rather than taken from the pane, because
 the pane's cached status predates the fetch.
 
-When an automatic pull is refused (the three cases above), it says so in
-a Notice prefixed `Auto-pull:` **once**, then retries quietly on each
-later fetch. It speaks again if the reason changes, or if the same
-refusal returns after a fetch on which there was nothing to auto-pull. A successful one says `Pulled from <upstream>`.
+When an automatic pull or merge is refused, it says so in a Notice
+prefixed `Auto-pull` **once** (`lastAutoPullFailure`), then retries
+quietly on each later fetch. It speaks again if the reason changes, or if
+the same refusal returns after a fetch on which there was nothing to
+pull or merge. A successful one says `Pulled from <upstream>`, or
+`Merged <upstream> automatically`.
 
 One thing a fast-forward does do is rewrite files under a running
 Obsidian. Obsidian reloads a note changed on disk, so this is the same
@@ -1327,17 +1333,72 @@ which Commit, Pull and Push are disabled and Stage waits. That is the
 price of running it through the one Push path rather than a second,
 unqueued one.
 
-### A diverged branch pauses both
+### Automatic merge
 
-Ahead **and** behind, `autoSyncAction()` says `diverged` whenever either
-switch is on: a fast-forward is impossible and the remote would reject the
-push, so neither acts. That case raises a Notice — `Auto-sync paused`,
-naming the upstream and both counts, saying nothing was pulled or pushed
-and to merge or rebase in a terminal — **once per diverged spell**
+Ahead **and** behind, with automatic pull on, `autoSyncAction()` says
+`merge`, and the queued step runs `executeAutoMerge()` (`write.ts`). It
+was added on 2026-12-12 at the owner's request. In a vault that agents
+commit to, both sides moving within one fetch interval is ordinary, and
+an automatic sync that stopped there stalled for good until someone
+opened a terminal.
+
+It merges only what git can merge without a conflict, and it never
+touches anything uncommitted:
+
+1. **`merge-tree --write-tree`** (`mergeTreeArgs()`) merges HEAD and the
+   upstream **in memory**: it writes a tree to the object store and
+   touches no file, index entry or ref. A conflict ends it here, the
+   conflicted paths named in an `Auto-pull paused` Notice. Nothing has
+   changed, and resolving it is the user's.
+2. **The paths the merge would change** (`changedPathsArgs()`, HEAD to the
+   merged tree) are checked against everything status reports as
+   uncommitted — staged, unstaged, untracked (an untracked directory
+   covers its contents), conflicted, both sides of a rename
+   (`uncommittedPaths()`, `pathsInTheWay()`). Any overlap ends it here
+   too, with an `Auto-pull waiting` Notice naming them. Checking now,
+   rather than leaving it to step 4, keeps a merge that will be refused
+   from writing and signing a commit on every fetch.
+3. **`commit-tree`** (`commitTreeArgs()`) writes the merge commit, with
+   HEAD and the upstream as parents and the message `Merge
+   remote-tracking branch '<upstream>'`, plus a line saying Better Git
+   merged it automatically. `commit-tree` is plumbing and does **not**
+   read `commit.gpgSign` as `git commit` does, so the setting is read
+   (`signCommitsArgs()`) and `-S` passed when it is true. Commit hooks
+   (`pre-commit`, `commit-msg`) do not run for it; `post-merge` does,
+   from step 4.
+4. **The branch fast-forwards onto the merge commit** through
+   `fastForwardArgs(headRef, mergeCommit)` — the same guarded command a
+   pull runs, with every flag in the table above. That is the final
+   guard: git refuses, changing nothing, if the update would overwrite
+   anything uncommitted or an ignored file, and it carries every
+   unrelated staged and unstaged change through untouched. A plain
+   `git merge` is not used because it refuses outright while **anything**
+   is staged — in a vault that tools write to, most of the time.
+   Afterwards HEAD must be the merge commit, or it is reported as a
+   failure.
+
+If HEAD moves between steps 1 and 4 (a commit lands meanwhile), the merge
+commit no longer descends from HEAD, the fast-forward refuses, and the
+next fetch tries again. A refused attempt leaves at most an unreferenced
+commit object, which git collects in time.
+
+After a successful merge the branch is only ahead, so with automatic
+push on the same cycle pushes it (`claimScheduledPush()`), rather than
+waiting five minutes.
+
+A **clicked** Pull on a diverged branch still refuses, as above: a click
+means "bring me what is there", not "make a merge commit on my behalf".
+
+### A diverged branch with only auto-push on
+
+With automatic push on and automatic pull off, nothing may merge, so
+`autoSyncAction()` says `diverged`: a fast-forward is impossible and the
+remote would reject the push. That case raises a Notice — `Auto-push
+paused`, naming the upstream and both counts and suggesting Pull
+automatically or a merge in a terminal — **once per diverged spell**
 (`divergedNoticeFor`), not on every fetch or every new commit. Once the
 branch is no longer diverged the bookkeeping clears, so a later
-divergence is news again. Resolving the divergence stays the user's job:
-pull only fast-forwards (above).
+divergence is news again.
 
 ### Only while the pane is open
 

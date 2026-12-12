@@ -293,7 +293,7 @@ class BetterGitSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Pull automatically")
       .setDesc(
-        "After a background fetch, fast-forward this branch when it is only behind its upstream. Never merges or rebases: if you have commits the upstream lacks, or uncommitted edits to a file the new commits change, nothing is pulled, and a Notice says so once. Needs background fetch."
+        "After a background fetch, fast-forward this branch when it is only behind its upstream, and merge the upstream in when both have new commits — only when git finds no conflict and none of the incoming changes touch a file with uncommitted changes. Your uncommitted work is never touched, and it never rebases. When it cannot pull, a Notice says so once. Needs background fetch."
       )
       .addToggle((toggle) =>
         toggle

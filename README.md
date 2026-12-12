@@ -71,11 +71,13 @@ Under Settings → Community plugins → Better Git:
   background; with automatic pull or push on, it keeps running then, so
   credentials that ask for a touch or a sign-in will ask then too.
 - **Pull automatically** (off by default). After a background fetch, the
-  pane fast-forwards your branch when it is only behind. It cannot cause a
-  merge conflict, because it never merges: if you have commits the upstream
-  lacks, or the new commits touch a file you have uncommitted edits to or
-  would replace an untracked file of yours, it pulls nothing and tells you
-  once.
+  pane brings in what the upstream has. When your branch is only behind,
+  it fast-forwards. When both sides have new commits, it merges them, but
+  only if git says the merge has no conflicts and none of the incoming
+  changes touch a file you have uncommitted changes to (or an untracked
+  file of yours). The merge commit is signed if your git signs commits.
+  Your uncommitted work, staged or not, is left exactly as it was. If it
+  cannot pull, it pulls nothing and tells you once.
 - **Push automatically** (off by default). After each background fetch, the
   pane pushes your branch when it has commits the upstream lacks and is not
   behind it, whoever made those commits: you in the pane, a terminal, or
@@ -87,10 +89,12 @@ Under Settings → Community plugins → Better Git:
   needs background fetch. If it fails, it tells you once and tries the same
   commits again only after 30 minutes, or sooner once something changes.
 
-If your branch and its upstream have **both** moved, neither switch can
-act: there is nothing to fast-forward, and the remote would refuse the
-push. A notice says so once, with both counts; merge or rebase in a
-terminal and syncing resumes by itself.
+With both switches on, a branch that has moved on both sides is merged
+and then pushed in the same cycle. A merge that would conflict is left to
+you: a notice names the files once, nothing is changed, and syncing
+resumes by itself once you have merged in a terminal. With only
+automatic push on, a branch that has moved on both sides cannot be
+pushed; a notice says so once.
 
 All three act only while the Git pane is open.
 

@@ -125,7 +125,10 @@ import {
   autoPushRefusal,
   autoSyncAction,
   autoSyncDivergedNotice,
+  autoMergeNotice,
   branchesPushWouldCreate,
+  executeAutoMerge,
+  uncommittedPaths,
   scheduledPushDue,
   executePull,
   fetchDue,
@@ -3601,19 +3604,30 @@ export class GitView extends ItemView {
       this.lastAutoPushFailure = null;
       this.lastScheduledPush = null;
     }
-    if (action !== "pull") {
+    if (action !== "pull" && action !== "merge") {
       // Whatever was refused before is no longer what is happening, so
       // the same refusal, if it comes back, is news again.
       this.lastAutoPullFailure = null;
     }
-    if (action === "push") {
-      const tips = await runner.run(headAndUpstreamArgs());
-      if (!tips.ok) return false;
-      const key = tips.stdout.trim();
-      const now = Date.now();
-      if (!scheduledPushDue(this.lastScheduledPush, key, now)) return false;
-      this.lastScheduledPush = { key, at: now };
-      return true;
+    if (action === "push") return this.claimScheduledPush(runner);
+    if (action === "merge" && upstream !== null) {
+      const outcome = await executeAutoMerge(
+        (args, codes) => runner.run(args, codes),
+        (args) => runner.run(args, [0], SLOW_TIMEOUT_MS),
+        upstream,
+        uncommittedPaths(parsed.status)
+      );
+      const text = autoMergeNotice(outcome, upstream);
+      if (outcome.kind !== "merged") {
+        if (text !== this.lastAutoPullFailure) new Notice(text);
+        this.lastAutoPullFailure = text;
+        return false;
+      }
+      this.lastAutoPullFailure = null;
+      new Notice(text);
+      // Now only ahead: push in this same cycle rather than five minutes
+      // from now.
+      return settings.autoPush ? this.claimScheduledPush(runner) : false;
     }
     if (action !== "pull") return false;
     const outcome = await executeFastForward(
@@ -3631,6 +3645,20 @@ export class GitView extends ItemView {
       this.lastAutoPullFailure = text;
     }
     return false;
+  }
+
+  /**
+   * Record a scheduled push for HEAD and the upstream as they stand, and
+   * say whether it is due (`scheduledPushDue`).
+   */
+  private async claimScheduledPush(runner: GitRunner): Promise<boolean> {
+    const tips = await runner.run(headAndUpstreamArgs());
+    if (!tips.ok) return false;
+    const key = tips.stdout.trim();
+    const now = Date.now();
+    if (!scheduledPushDue(this.lastScheduledPush, key, now)) return false;
+    this.lastScheduledPush = { key, at: now };
+    return true;
   }
 
   private runWrite(label: "Stage" | "Unstage", change: FileChange): void {

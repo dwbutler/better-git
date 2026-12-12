@@ -1,6 +1,10 @@
 import {
+  changedPathsArgs,
+  commitTreeArgs,
   fastForwardArgs,
   fetchArgs,
+  mergeTreeArgs,
+  signCommitsArgs,
   headAndUpstreamArgs,
   headRefArgs,
   rmCachedArgs,
@@ -19,6 +23,11 @@ import type { FileChange, GitStatus } from "./status";
 
 export type GitWriteLabel = "Stage" | "Unstage";
 export type RunGit = (args: string[]) => Promise<GitResult>;
+/** A RunGit that can be told which exit codes are not failures. */
+export type RunGitCodes = (
+  args: string[],
+  okExitCodes?: number[]
+) => Promise<GitResult>;
 
 /**
  * The unborn-HEAD fallback protocol, shared by both write entry points
@@ -221,7 +230,7 @@ export function autoPushRefusal(created: string[]): string | null {
   );
 }
 
-export type AutoSyncAction = "pull" | "push" | "diverged" | "none";
+export type AutoSyncAction = "pull" | "merge" | "push" | "diverged" | "none";
 
 /**
  * What the background clock does after a successful fetch. `status` must
@@ -233,10 +242,13 @@ export type AutoSyncAction = "pull" | "push" | "diverged" | "none";
  *   that only followed the pane's own commits left a vault that agents
  *   commit to permanently ahead, until someone else pushed and the branch
  *   diverged;
- * - both → `diverged`, if either switch is on. Neither can act: a
- *   fast-forward is impossible and the remote would reject the push. The
- *   caller says so once rather than going quiet, because silence here
- *   reads as "auto-sync is broken";
+ * - both → `merge`, if auto-pull is on: `executeAutoMerge` merges the
+ *   upstream when git says that is conflict-free, and the push follows.
+ *   In a vault that agents commit to, both sides moving within one fetch
+ *   interval is ordinary, and stopping there stalled the sync for good;
+ * - both, with only auto-push on → `diverged`: no fast-forward, and the
+ *   remote would reject the push. The caller says so once rather than
+ *   going quiet, because silence here reads as "auto-sync is broken";
  * - otherwise, and always with no upstream, a gone upstream (pushing would
  *   recreate it), conflicted files, or background fetch off → `none`.
  */
@@ -249,7 +261,8 @@ export function autoSyncAction(
   if (status.conflicted.length > 0) return "none";
   const { ahead, behind } = status.ab;
   if (ahead > 0 && behind > 0) {
-    return settings.autoPull || settings.autoPush ? "diverged" : "none";
+    if (settings.autoPull) return "merge";
+    return settings.autoPush ? "diverged" : "none";
   }
   if (behind > 0) return settings.autoPull ? "pull" : "none";
   if (ahead > 0) return settings.autoPush ? "push" : "none";
@@ -269,16 +282,190 @@ export function shouldAutoPull(
   return autoSyncAction(settings, status) === "pull";
 }
 
-/** The Notice, once per diverged spell, when auto-sync can do nothing. */
+/**
+ * The Notice, once per diverged spell, when auto-push is on but auto-pull
+ * is not, so nothing may merge.
+ */
 export function autoSyncDivergedNotice(
   upstream: string,
   ab: { ahead: number; behind: number }
 ): string {
   return (
-    `Auto-sync paused: this branch and ${upstream} have both moved ` +
-    `(${ab.ahead} to push, ${ab.behind} to pull), so nothing was pulled ` +
-    "or pushed. Merge or rebase in a terminal; syncing resumes on its own after that."
+    `Auto-push paused: this branch and ${upstream} have both moved ` +
+    `(${ab.ahead} to push, ${ab.behind} to pull), so the remote would refuse ` +
+    "the push. Turn on Pull automatically to merge them by itself, or merge " +
+    "in a terminal; pushing resumes on its own after that."
   );
+}
+
+/**
+ * The incoming paths that collide with work not yet committed. `local` is
+ * every path status reports (staged, unstaged, untracked, conflicted,
+ * both sides of a rename); git collapses an untracked directory to
+ * `dir/`, which covers every path under it.
+ */
+export function pathsInTheWay(incoming: string[], local: string[]): string[] {
+  const exact = new Set(local);
+  const dirs = local.filter((p) => p.endsWith("/"));
+  return incoming.filter(
+    (p) => exact.has(p) || dirs.some((d) => p.startsWith(d))
+  );
+}
+
+/** Every path status reports as not committed, for `pathsInTheWay`. */
+export function uncommittedPaths(
+  status: Pick<GitStatus, "staged" | "unstaged" | "untracked" | "conflicted">
+): string[] {
+  const out: string[] = [];
+  for (const c of [
+    ...status.staged,
+    ...status.unstaged,
+    ...status.untracked,
+    ...status.conflicted
+  ]) {
+    out.push(c.path);
+    if (c.origPath !== undefined) out.push(c.origPath);
+  }
+  return out;
+}
+
+export type AutoMergeOutcome =
+  | { kind: "merged" }
+  | { kind: "conflict"; paths: string[] }
+  | { kind: "in_the_way"; paths: string[] }
+  | { kind: "timeout"; during: "commit" | "update" }
+  | { kind: "failed"; message: string };
+
+/**
+ * Merge the upstream into a DIVERGED branch, without a conflict and
+ * without touching anything the user has not committed. The automatic
+ * pull's answer to "both sides moved"; a clicked Pull still only
+ * fast-forwards.
+ *
+ * 1. `merge-tree --write-tree` merges HEAD and the upstream in memory. A
+ *    conflict stops here, having changed nothing: the conflicted paths
+ *    are the answer, and resolving them is the user's.
+ * 2. `commit-tree` writes the merge commit — HEAD and the upstream as its
+ *    parents — signed when `commit.gpgSign` says so (plumbing does not
+ *    read that setting by itself). No ref moves.
+ *    Then, still before any commit is written, the paths the merge would
+ *    change are checked against `local` (`uncommittedPaths`): an
+ *    uncommitted edit, staged change or untracked file in the way stops
+ *    it, naming them. Without this the next two steps would write — and
+ *    sign — a commit only for step 3 to refuse it, on every fetch.
+ * 3. The branch FAST-FORWARDS onto that commit through `fastForwardArgs`,
+ *    the same guarded command a pull runs. That step is what keeps local
+ *    work safe: git refuses, changing nothing, if the merge would
+ *    overwrite an uncommitted edit, a staged change or an untracked file,
+ *    and it leaves every unrelated staged or unstaged change exactly as it
+ *    was. A plain `git merge` would refuse outright while anything at all
+ *    is staged, which in a vault that tools write to is most of the time.
+ *
+ * If HEAD moves between 1 and 3 (a commit lands meanwhile), the merge
+ * commit no longer descends from it, the fast-forward refuses, and the
+ * next fetch tries again. A refused attempt leaves only an unreferenced
+ * commit object, which git collects in time.
+ *
+ * Commit hooks (`pre-commit`, `commit-msg`) do not run for the merge
+ * commit: `commit-tree` is below them, as a `git merge` without
+ * conflicts is below `pre-commit` too. `post-merge` runs, from step 3.
+ */
+export async function executeAutoMerge(
+  run: RunGitCodes,
+  runSlow: RunGit,
+  upstream: string,
+  local: string[]
+): Promise<AutoMergeOutcome> {
+  const tips = await run(headAndUpstreamArgs());
+  if (!tips.ok) return { kind: "failed", message: tips.message };
+  const [head, up] = tips.stdout.trim().split("\n");
+  if (!head || !up) {
+    return { kind: "failed", message: "could not read HEAD and its upstream." };
+  }
+  const ref = await run(headRefArgs());
+  const headRef = ref.ok ? ref.stdout.trim() : "";
+  if (!headRef.startsWith("refs/heads/")) {
+    return { kind: "failed", message: "HEAD is not on a branch." };
+  }
+
+  const merged = await run(mergeTreeArgs(head, up), [0, 1]);
+  if (!merged.ok) return { kind: "failed", message: merged.message };
+  const [tree, ...rest] = merged.stdout.split("\0");
+  const conflicted = [...new Set(rest.filter((p) => p.length > 0))];
+  if (conflicted.length > 0) return { kind: "conflict", paths: conflicted };
+  if (!/^[0-9a-f]{40,64}$/.test(tree)) {
+    return { kind: "failed", message: "git merge-tree gave no tree." };
+  }
+  const changed = await run(changedPathsArgs(head, tree));
+  if (!changed.ok) return { kind: "failed", message: changed.message };
+  const inTheWay = pathsInTheWay(
+    changed.stdout.split("\0").filter((p) => p.length > 0),
+    local
+  );
+  if (inTheWay.length > 0) return { kind: "in_the_way", paths: inTheWay };
+
+  const signing = await run(signCommitsArgs(), [0, 1]);
+  const sign = signing.ok && signing.stdout.trim() === "true";
+  const message =
+    `Merge remote-tracking branch '${upstream}'\n\n` +
+    "Merged automatically by Better Git: both sides had moved, and the merge had no conflicts.";
+  const commit = await runSlow(commitTreeArgs(tree, head, up, message, sign));
+  if (!commit.ok) {
+    return commit.kind === "timeout"
+      ? { kind: "timeout", during: "commit" }
+      : { kind: "failed", message: commit.message };
+  }
+  const mergeCommit = commit.stdout.trim();
+
+  const ff = await runSlow(fastForwardArgs(headRef, mergeCommit));
+  if (!ff.ok) {
+    return ff.kind === "timeout"
+      ? { kind: "timeout", during: "update" }
+      : { kind: "failed", message: ff.message };
+  }
+  const after = await run(headAndUpstreamArgs());
+  const tip = after.ok ? after.stdout.trim().split("\n")[0] : "";
+  if (tip !== mergeCommit) {
+    return {
+      kind: "failed",
+      message:
+        "git finished, but the branch is not at the merge commit. Check the repository in a terminal."
+    };
+  }
+  return { kind: "merged" };
+}
+
+function listPaths(paths: string[]): string {
+  const shown = paths.slice(0, 3).join(", ");
+  return paths.length > 3 ? `${shown} and ${paths.length - 3} more` : shown;
+}
+
+export function autoMergeNotice(
+  outcome: AutoMergeOutcome,
+  upstream: string
+): string {
+  switch (outcome.kind) {
+    case "merged":
+      return `Merged ${upstream} automatically`;
+    case "conflict":
+      return (
+        `Auto-pull paused: merging ${upstream} would conflict in ` +
+        `${listPaths(outcome.paths)}. Nothing was changed. Merge in a ` +
+        "terminal; syncing resumes on its own after that."
+      );
+    case "in_the_way":
+      return (
+        `Auto-pull waiting: merging ${upstream} would change ` +
+        `${listPaths(outcome.paths)}, which ${outcome.paths.length === 1 ? "has" : "have"} ` +
+        "changes not yet committed. Nothing was changed; it tries again after the next fetch."
+      );
+    case "timeout":
+      return outcome.during === "commit"
+        ? "Auto-pull: writing the merge commit timed out (a signing step may be waiting). Nothing was changed."
+        : "Auto-pull: merge timed out while updating files — it may have stopped partway; check in a terminal.";
+    case "failed":
+      return `Auto-pull: merge stopped: ${outcome.message}`;
+  }
 }
 
 /**

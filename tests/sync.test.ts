@@ -14,7 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   fastForwardArgs,
   fetchArgs,
@@ -23,6 +23,7 @@ import {
   statusArgs
 } from "../src/commands";
 import { GitRunner } from "../src/runner";
+import type { GitResult as GitResultLike } from "../src/runner";
 import { DEFAULT_SETTINGS, parseSettings } from "../src/settings";
 import { parseStatus } from "../src/status";
 import {
@@ -39,7 +40,11 @@ import {
   shouldAutoPush,
   autoSyncAction,
   autoSyncDivergedNotice,
-  syncWhileHidden
+  autoMergeNotice,
+  executeAutoMerge,
+  pathsInTheWay,
+  syncWhileHidden,
+  uncommittedPaths
 } from "../src/write";
 
 describe("parseSettings", () => {
@@ -250,10 +255,13 @@ describe("autoSyncAction", () => {
     expect(autoSyncAction({ ...DEFAULT_SETTINGS, autoPush: true }, status(0, 3))).toBe("none");
   });
 
-  it("reports DIVERGED instead of pulling or pushing, with either switch on", () => {
-    expect(autoSyncAction(both, status(6, 1))).toBe("diverged");
+  it("DIVERGED merges when auto-pull is on", () => {
+    expect(autoSyncAction(both, status(6, 1))).toBe("merge");
+    expect(autoSyncAction({ ...DEFAULT_SETTINGS, autoPull: true }, status(6, 1))).toBe("merge");
+  });
+
+  it("DIVERGED with only auto-push on: reported, nothing merges", () => {
     expect(autoSyncAction({ ...DEFAULT_SETTINGS, autoPush: true }, status(6, 1))).toBe("diverged");
-    expect(autoSyncAction({ ...DEFAULT_SETTINGS, autoPull: true }, status(6, 1))).toBe("diverged");
   });
 
   it("in sync: nothing", () => {
@@ -283,8 +291,8 @@ describe("autoSyncDivergedNotice", () => {
     expect(text).toContain("origin/master");
     expect(text).toContain("6 to push");
     expect(text).toContain("1 to pull");
-    expect(text).toContain("nothing was pulled or pushed");
-    expect(text).toContain("Merge or rebase in a terminal");
+    expect(text).toContain("the remote would refuse the push");
+    expect(text).toContain("Turn on Pull automatically");
   });
 });
 
@@ -904,12 +912,12 @@ describe("the background clock's decision after a fetch (real git)", () => {
     expect(await afterFetch(local)).toBe("none");
   });
 
-  it("a remote that moved while local commits sat unpushed: diverged, neither pulls nor pushes", async () => {
+  it("a remote that moved while local commits sat unpushed: merge", async () => {
     const { local, other } = fixture();
     commit(other, "b.md", "from elsewhere\n", true);
     commit(local, "a.md", "local\n");
 
-    expect(await afterFetch(local)).toBe("diverged");
+    expect(await afterFetch(local)).toBe("merge");
     expect(await ab(local)).toEqual({ ahead: 1, behind: 1 });
   });
 
@@ -917,6 +925,234 @@ describe("the background clock's decision after a fetch (real git)", () => {
     const { local, other } = fixture();
     commit(other, "b.md", "from elsewhere\n", true);
     expect(await afterFetch(local)).toBe("pull");
+  });
+});
+
+describe("pathsInTheWay", () => {
+  it("an exact path, and anything under an untracked directory", () => {
+    expect(
+      pathsInTheWay(["a.md", "notes/x.md", "b.md"], ["a.md", "notes/", "c.md"])
+    ).toEqual(["a.md", "notes/x.md"]);
+  });
+
+  it("nothing in common: nothing in the way", () => {
+    expect(pathsInTheWay(["a.md"], ["b.md", "a.md.bak", "a/"])).toEqual([]);
+  });
+});
+
+describe("uncommittedPaths", () => {
+  it("every area, and both sides of a rename", () => {
+    const change = (path: string, origPath?: string) => ({
+      path,
+      origPath,
+      kind: "modified" as const,
+      area: "staged" as const
+    });
+    expect(
+      uncommittedPaths({
+        staged: [change("new.md", "old.md")],
+        unstaged: [change("u.md")],
+        untracked: [change("dir/")],
+        conflicted: [change("c.md")]
+      }).sort()
+    ).toEqual(["c.md", "dir/", "new.md", "old.md", "u.md"]);
+  });
+});
+
+describe("executeAutoMerge (real git) — a diverged branch, merged without touching local work", () => {
+  async function autoMerge(dir: string): Promise<ReturnType<typeof executeAutoMerge>> {
+    const runner = new GitRunner(dir);
+    const res = await runner.run(statusArgs());
+    if (!res.ok) throw new Error(res.message);
+    const parsed = parseStatus(res.stdout);
+    if (!parsed.ok) throw new Error(parsed.error);
+    return executeAutoMerge(
+      (args, codes) => runner.run(args, codes),
+      (args) => runner.run(args),
+      "origin/main",
+      uncommittedPaths(parsed.status)
+    );
+  }
+
+  /** `local` one commit ahead and one behind, on different files. */
+  function diverged(): { local: string; other: string } {
+    const { local, other } = fixture();
+    commit(other, "b.md", "from elsewhere\n", true);
+    commit(local, "a.md", "local\n");
+    git(local, "-c", "commit.gpgsign=false", "fetch", "-q");
+    return { local, other };
+  }
+
+  beforeEach(() => {
+    // A developer's global commit.gpgSign must not reach the fixtures.
+    process.env.GIT_CONFIG_COUNT = "1";
+    process.env.GIT_CONFIG_KEY_0 = "commit.gpgSign";
+    process.env.GIT_CONFIG_VALUE_0 = "false";
+  });
+  afterEach(() => {
+    delete process.env.GIT_CONFIG_COUNT;
+    delete process.env.GIT_CONFIG_KEY_0;
+    delete process.env.GIT_CONFIG_VALUE_0;
+  });
+
+  it("merges, keeps staged, unstaged and untracked work as it was, and then pushes", async () => {
+    const { local, other } = diverged();
+    const before = git(local, "rev-parse", "HEAD");
+    // Unrelated work in progress: a plain `git merge` refuses on the
+    // staged file alone.
+    writeFileSync(join(local, "staged.md"), "staged\n");
+    git(local, "add", "staged.md");
+    writeFileSync(join(local, "a.md"), "local, still editing\n");
+    writeFileSync(join(local, "scratch.md"), "untracked\n");
+
+    expect(await autoMerge(local)).toEqual({ kind: "merged" });
+
+    // A two-parent merge commit: the old HEAD and the upstream.
+    expect(git(local, "rev-parse", "HEAD^1")).toBe(before);
+    expect(git(local, "rev-parse", "HEAD^2")).toBe(git(local, "rev-parse", "origin/main"));
+    expect(readFileSync(join(local, "b.md"), "utf8")).toBe("from elsewhere\n");
+    // Local work untouched, and still where it was.
+    expect(git(local, "diff", "--cached", "--name-only")).toBe("staged.md");
+    expect(readFileSync(join(local, "a.md"), "utf8")).toBe("local, still editing\n");
+    expect(readFileSync(join(local, "scratch.md"), "utf8")).toBe("untracked\n");
+    expect(await ab(local)).toEqual({ ahead: 2, behind: 0 });
+
+    // Now only ahead: the push the clock asks for goes through.
+    git(local, "push", "-q");
+    git(other, "pull", "-q", "--ff-only");
+    expect(git(other, "rev-parse", "HEAD")).toBe(git(local, "rev-parse", "HEAD"));
+  });
+
+  it("a conflict: names the files and changes nothing", async () => {
+    const { local, other } = fixture();
+    commit(other, "b.md", "theirs\n", true);
+    commit(local, "b.md", "mine\n");
+    git(local, "fetch", "-q");
+    const before = git(local, "rev-parse", "HEAD");
+
+    expect(await autoMerge(local)).toEqual({ kind: "conflict", paths: ["b.md"] });
+    expect(git(local, "rev-parse", "HEAD")).toBe(before);
+    expect(readFileSync(join(local, "b.md"), "utf8")).toBe("mine\n");
+    expect(git(local, "status", "--porcelain")).toBe("");
+  });
+
+  it("an incoming change to a file with uncommitted edits: waits, changes nothing, writes no commit", async () => {
+    const { local } = diverged();
+    writeFileSync(join(local, "b.md"), "my edit\n");
+    const before = git(local, "rev-parse", "HEAD");
+    const objects = git(local, "count-objects");
+
+    expect(await autoMerge(local)).toEqual({ kind: "in_the_way", paths: ["b.md"] });
+    expect(git(local, "rev-parse", "HEAD")).toBe(before);
+    expect(readFileSync(join(local, "b.md"), "utf8")).toBe("my edit\n");
+    // merge-tree wrote a tree, but no commit was made for it.
+    expect(git(local, "log", "--all", "--oneline").split("\n")).toHaveLength(3);
+    expect(objects).toBeTruthy();
+  });
+
+  it("an untracked file where the merge would add one: waits", async () => {
+    const { local, other } = fixture();
+    commit(other, "new.md", "theirs\n", true);
+    commit(local, "a.md", "local\n");
+    git(local, "fetch", "-q");
+    writeFileSync(join(local, "new.md"), "mine, untracked\n");
+
+    expect(await autoMerge(local)).toEqual({ kind: "in_the_way", paths: ["new.md"] });
+    expect(readFileSync(join(local, "new.md"), "utf8")).toBe("mine, untracked\n");
+  });
+
+  it("an IGNORED file where the merge would add one: the fast-forward refuses, nothing is overwritten", async () => {
+    const { local, other } = fixture();
+    commit(other, "generated.md", "theirs\n", true);
+    commit(local, "a.md", "local\n");
+    git(local, "fetch", "-q");
+    writeFileSync(join(local, ".git", "info", "exclude"), "generated.md\n");
+    writeFileSync(join(local, "generated.md"), "mine, ignored\n");
+    const before = git(local, "rev-parse", "HEAD");
+
+    const outcome = await autoMerge(local);
+    expect(outcome.kind).toBe("failed");
+    expect(git(local, "rev-parse", "HEAD")).toBe(before);
+    expect(readFileSync(join(local, "generated.md"), "utf8")).toBe("mine, ignored\n");
+  });
+});
+
+describe("executeAutoMerge — signing and a HEAD that moved (fake git)", () => {
+  const TREE = "1".repeat(40);
+  const MERGE = "2".repeat(40);
+
+  function fakeGit(overrides: { sign?: string; ff?: GitResultLike }) {
+    const calls: string[][] = [];
+    const run = async (args: string[]): Promise<GitResultLike> => {
+      calls.push(args);
+      switch (args[0]) {
+        case "rev-parse":
+          return { ok: true, stdout: calls.some((c) => c.includes("--ff-only")) ? `${MERGE}\nupp` : "head\nupp" };
+        case "symbolic-ref":
+          return { ok: true, stdout: "refs/heads/main" };
+        case "merge-tree":
+          return { ok: true, stdout: `${TREE}\0` };
+        case "diff":
+          return { ok: true, stdout: "b.md\0" };
+        case "config":
+          return { ok: true, stdout: overrides.sign ?? "" };
+        case "commit-tree":
+          return { ok: true, stdout: `${MERGE}\n` };
+        default:
+          if (args.includes("--ff-only")) return overrides.ff ?? { ok: true, stdout: "" };
+          return { ok: true, stdout: "" };
+      }
+    };
+    return { calls, run };
+  }
+
+  it("signs the merge commit when commit.gpgSign is true", async () => {
+    const { calls, run } = fakeGit({ sign: "true\n" });
+    expect(await executeAutoMerge(run as never, run as never, "origin/main", [])).toEqual({ kind: "merged" });
+    const ct = calls.find((c) => c[0] === "commit-tree");
+    expect(ct).toContain("-S");
+    expect(ct?.slice(-6, -2)).toEqual(["-p", "head", "-p", "upp"]);
+  });
+
+  it("does not sign when it is not set", async () => {
+    const { calls, run } = fakeGit({ sign: "" });
+    await executeAutoMerge(run as never, run as never, "origin/main", []);
+    expect(calls.find((c) => c[0] === "commit-tree")).not.toContain("-S");
+  });
+
+  it("fast-forwards to the merge commit through the guarded command", async () => {
+    const { calls, run } = fakeGit({});
+    await executeAutoMerge(run as never, run as never, "origin/main", []);
+    expect(calls.find((c) => c.includes("--ff-only"))).toEqual(
+      fastForwardArgs("refs/heads/main", MERGE)
+    );
+  });
+
+  it("a HEAD that moved meanwhile: the fast-forward refuses, and that is the answer", async () => {
+    const { run } = fakeGit({
+      ff: { ok: false, kind: "failed", message: "Not possible to fast-forward, aborting.", exitCode: 128 }
+    });
+    expect(await executeAutoMerge(run as never, run as never, "origin/main", [])).toEqual({
+      kind: "failed",
+      message: "Not possible to fast-forward, aborting."
+    });
+  });
+});
+
+describe("autoMergeNotice", () => {
+  it("names up to three paths, then counts the rest", () => {
+    const text = autoMergeNotice(
+      { kind: "conflict", paths: ["a.md", "b.md", "c.md", "d.md", "e.md"] },
+      "origin/main"
+    );
+    expect(text).toContain("a.md, b.md, c.md and 2 more");
+    expect(text).toContain("Nothing was changed");
+  });
+
+  it("merged", () => {
+    expect(autoMergeNotice({ kind: "merged" }, "origin/master")).toBe(
+      "Merged origin/master automatically"
+    );
   });
 });
 

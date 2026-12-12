@@ -2,8 +2,8 @@
  * The view's half of the background sync: `autoSync()` (the queued step
  * after a fetch) and `runPush("scheduled" | "after-commit")`. The decision
  * itself — `autoSyncAction()` — is covered in sync.test.ts; what is under
- * test here is the bookkeeping around it: the diverged Notice once per
- * spell, the scheduled push's retry key, and the failure dedupe and when
+ * test here is the bookkeeping around it: the merge and its Notices, the
+ * diverged Notice once per spell, the scheduled push's retry key, and the failure dedupe and when
  * it resets.
  *
  * Technique follows tests/row-actions.test.ts: `Object.create(
@@ -28,6 +28,8 @@ interface Harness {
   setTips(tips: string): void;
   /** Set what `git push` (and its dry run) answer from now on. */
   setPush(result: GitResult): void;
+  /** Set what `git merge-tree` answers: conflicted paths, or none. */
+  setConflicts(paths: string[]): void;
   autoSync(): Promise<boolean>;
   /** Run a push of `mode` to completion. */
   push(mode: "scheduled" | "after-commit"): Promise<void>;
@@ -43,16 +45,20 @@ function statusText(ahead: number, behind: number): string {
   ].join("\0");
 }
 
-function makeView(): Harness {
+function makeView(
+  settings: Partial<typeof DEFAULT_SETTINGS> = { autoPull: true, autoPush: true }
+): Harness {
   let status = statusText(0, 0);
   let tips = "aaa\nbbb";
   let push: GitResult = { ok: true, stdout: "" };
+  let conflicts: string[] = [];
+  const MERGE = "2".repeat(40);
   const git: string[][] = [];
 
   const view = Object.create(GitView.prototype) as GitView;
   const bag = view as unknown as Record<string, unknown>;
   bag.plugin = {
-    settings: { ...DEFAULT_SETTINGS, autoPull: true, autoPush: true }
+    settings: { ...DEFAULT_SETTINGS, ...settings }
   };
   bag.configGeneration = 0;
   bag.closed = false;
@@ -70,6 +76,18 @@ function makeView(): Harness {
       git.push(args);
       if (args[0] === "status") return { ok: true, stdout: status };
       if (args[0] === "rev-parse") return { ok: true, stdout: tips };
+      if (args[0] === "symbolic-ref") return { ok: true, stdout: "refs/heads/master\n" };
+      if (args[0] === "merge-tree") {
+        return { ok: true, stdout: ["1".repeat(40), ...conflicts, ""].join("\0") };
+      }
+      if (args[0] === "commit-tree") return { ok: true, stdout: `${MERGE}\n` };
+      if (args.includes("--ff-only")) {
+        // The fast-forward lands: HEAD is now the merge commit, and the
+        // branch is only ahead.
+        tips = `${MERGE}\nbbb`;
+        status = statusText(7, 0);
+        return { ok: true, stdout: "" };
+      }
       if (args[0] === "push") {
         // The dry run must succeed (and create nothing) for the real push
         // to be reached; a failing push answer applies to both.
@@ -96,6 +114,9 @@ function makeView(): Harness {
     },
     setPush: (r) => {
       push = r;
+    },
+    setConflicts: (p) => {
+      conflicts = p;
     },
     autoSync: () => priv.autoSync(runner),
     push: async (mode) => {
@@ -152,15 +173,45 @@ describe("autoSync: the scheduled push", () => {
   });
 });
 
-describe("autoSync: a diverged branch", () => {
-  it("says so once per diverged spell, and pushes nothing", async () => {
+describe("autoSync: a diverged branch, auto-pull on", () => {
+  it("merges, says so, and pushes in the same cycle", async () => {
     const h = makeView();
+    h.setStatus(6, 1);
+    expect(await h.autoSync()).toBe(true);
+    expect(Notice.messages).toContain("Merged origin/master automatically");
+    expect(h.git.some((a) => a[0] === "commit-tree")).toBe(true);
+  });
+
+  it("merges but leaves the push to auto-push", async () => {
+    const h = makeView({ autoPull: true, autoPush: false });
+    h.setStatus(6, 1);
+    expect(await h.autoSync()).toBe(false);
+    expect(Notice.messages).toContain("Merged origin/master automatically");
+  });
+
+  it("a conflict: says so once, however many fetches it lasts, and writes no commit", async () => {
+    const h = makeView();
+    h.setStatus(6, 1);
+    h.setConflicts(["b.md"]);
+    expect(await h.autoSync()).toBe(false);
+    expect(await h.autoSync()).toBe(false);
+    expect(await h.autoSync()).toBe(false);
+    const said = Notice.messages.filter((m) => m.startsWith("Auto-pull paused"));
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("b.md");
+    expect(h.git.some((a) => a[0] === "commit-tree")).toBe(false);
+  });
+});
+
+describe("autoSync: a diverged branch, only auto-push on", () => {
+  it("says so once per diverged spell, and pushes nothing", async () => {
+    const h = makeView({ autoPush: true });
     h.setStatus(6, 1);
     expect(await h.autoSync()).toBe(false);
     expect(await h.autoSync()).toBe(false);
     h.setStatus(7, 1);
     expect(await h.autoSync()).toBe(false);
-    const paused = Notice.messages.filter((m) => m.startsWith("Auto-sync paused"));
+    const paused = Notice.messages.filter((m) => m.startsWith("Auto-push paused"));
     expect(paused).toHaveLength(1);
     expect(paused[0]).toContain("origin/master");
     expect(paused[0]).toContain("6 to push");
@@ -168,7 +219,7 @@ describe("autoSync: a diverged branch", () => {
   });
 
   it("speaks again after the divergence was resolved and came back", async () => {
-    const h = makeView();
+    const h = makeView({ autoPush: true });
     h.setStatus(6, 1);
     await h.autoSync();
     h.setStatus(0, 0);
@@ -176,7 +227,7 @@ describe("autoSync: a diverged branch", () => {
     h.setStatus(1, 1);
     await h.autoSync();
     expect(
-      Notice.messages.filter((m) => m.startsWith("Auto-sync paused"))
+      Notice.messages.filter((m) => m.startsWith("Auto-push paused"))
     ).toHaveLength(2);
   });
 });

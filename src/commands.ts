@@ -334,8 +334,14 @@ export function headAndUpstreamArgs(): string[] {
  *
  * `headRef` is HEAD's full ref (`refs/heads/main`), or null when
  * detached — no branch, so no branch options to empty.
+ *
+ * `target` is what to fast-forward to: the upstream for a pull, or the
+ * merge commit `executeAutoMerge` has just written on top of HEAD.
  */
-export function fastForwardArgs(headRef: string | null): string[] {
+export function fastForwardArgs(
+  headRef: string | null,
+  target: string = "@{upstream}"
+): string[] {
   const config = ["-c", "pull.twohead=ort"];
   const prefix = "refs/heads/";
   if (headRef !== null && headRef.startsWith(prefix)) {
@@ -350,7 +356,63 @@ export function fastForwardArgs(headRef: string | null): string[] {
     "--no-autostash",
     "--no-overwrite-ignore",
     "--no-squash",
-    "@{upstream}"
+    target
+  ];
+}
+
+/**
+ * Merge two commits IN MEMORY: git writes the merged tree to the object
+ * store and touches no file, no index entry and no ref. Exit 0 is a clean
+ * merge, exit 1 a conflicted one. With `-z --name-only --no-messages` the
+ * output is the tree id, then each conflicted path, NUL-terminated.
+ */
+export function mergeTreeArgs(head: string, upstream: string): string[] {
+  return [
+    "merge-tree",
+    "--write-tree",
+    "-z",
+    "--name-only",
+    "--no-messages",
+    head,
+    upstream
+  ];
+}
+
+/** The paths that differ between two trees or commits, NUL-separated. */
+export function changedPathsArgs(from: string, to: string): string[] {
+  return ["diff", "--name-only", "-z", "--no-renames", from, to];
+}
+
+/**
+ * Whether this repository signs its commits. `commit-tree` is plumbing and
+ * does NOT read `commit.gpgSign` the way `git commit` does, so the caller
+ * asks and passes `-S` itself. Exit 1 means "not set".
+ */
+export function signCommitsArgs(): string[] {
+  return ["config", "--type=bool", "--get", "commit.gpgSign"];
+}
+
+/**
+ * Write a two-parent merge commit for `tree`, signed when `sign`. Like
+ * any commit-tree, it moves no ref; the caller fast-forwards onto it.
+ */
+export function commitTreeArgs(
+  tree: string,
+  head: string,
+  upstream: string,
+  message: string,
+  sign: boolean
+): string[] {
+  return [
+    "commit-tree",
+    ...(sign ? ["-S"] : []),
+    tree,
+    "-p",
+    head,
+    "-p",
+    upstream,
+    "-m",
+    message
   ];
 }
 
