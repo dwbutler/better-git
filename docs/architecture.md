@@ -1213,7 +1213,9 @@ says which half failed, so a Pull refused at the merge still clears it); otherwi
 
 Fetch moves remote-tracking refs and nothing else. It is on by default
 for that reason. The reason to turn it off is credentials that ask for a
-touch or a passphrase on every use: the runner sets
+touch or a passphrase on every use — and with automatic pull or push on,
+they are asked while Obsidian is in the background too, up to three
+times a cycle (fetch, dry run, push): the runner sets
 `GIT_TERMINAL_PROMPT=0`, which stops git's own prompt but not an SSH
 agent's or a credential helper's.
 
@@ -1297,12 +1299,33 @@ instant between them is still recreated; that is the same accepted
 process-level race as the restore guard above.
 
 A push the remote rejects (it has commits you lack, newer than the last
-fetch) fails with git's message exactly as a click would. Every failure
-of an automatic push — rejected, unreachable, timed out, or stopped by the
-dry run — is prefixed `Auto-push:` and said **once**; the clock retries
-quietly on each later fetch, and speaks again only when the message
-changes or after a push has succeeded. A successful push says
-`Pushed to <upstream>`.
+fetch) fails with git's message exactly as a click would. Failures of
+either automatic push — rejected, unreachable, timed out, or stopped by
+the dry run — are prefixed `Auto-push:`. The push after a commit says its
+failure every time, like a click. The scheduled push differs in three
+ways, all because nobody is waiting on it:
+
+- **No progress Notice.** It still flips the Push button to "Pushing…".
+  Success says `Auto-pushed` (not "to <upstream>": under
+  `remote.pushDefault` or `push.default=current` the push may write
+  somewhere else).
+- **Each failure is said once** (`lastAutoPushFailure`), and said again
+  only when the message changes, or once the branch has been seen with
+  nothing to push or a push has succeeded — a failure that comes back
+  after that is news.
+- **The same commits are not retried every five minutes.** The queued
+  step records HEAD and the upstream (`headAndUpstreamArgs()`) for each
+  scheduled attempt; `scheduledPushDue()` asks for another only when
+  either has moved, or after `AUTO_PUSH_RETRY_MS` (30 minutes). A push
+  that fails for a reason that will not fix itself — a rejecting hook, a
+  branch the dry run will not recreate, credentials that need a touch —
+  would otherwise run its round trips on every fetch.
+
+A scheduled push holds the write queue and the button state like any
+push: up to two `SLOW_TIMEOUT_MS` budgets (dry run, then push) during
+which Commit, Pull and Push are disabled and Stage waits. That is the
+price of running it through the one Push path rather than a second,
+unqueued one.
 
 ### A diverged branch pauses both
 
@@ -1321,7 +1344,9 @@ pull only fast-forwards (above).
 All of this lives on the view. With no Git pane open nothing fetches,
 pulls or pushes, and a background fetch still running when the pane
 closes does nothing further when it returns. Two Git panes open on one vault each keep their own
-clock and queue, so both fetch and both may announce the same pull.
+clock and queue, so both fetch, both may announce the same pull, both may
+raise the diverged Notice, and both may push — one of those pushes can
+then fail on a ref lock.
 
 ## What the plugin stores
 

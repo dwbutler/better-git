@@ -280,7 +280,7 @@ class BetterGitSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Fetch in the background")
       .setDesc(
-        "While the Git pane is open, run git fetch when it opens, when the window regains focus, and every five minutes, so the count of commits to pull stays current. Fetching changes none of your files. With automatic pull or push on, this keeps running while Obsidian is in the background."
+        "While the Git pane is open, run git fetch when it opens, when the window regains focus, and every five minutes, so the count of commits to pull stays current. Fetching changes none of your files. With automatic pull or push on, this keeps running while Obsidian is in the background, so credentials that ask for a touch or a sign-in will ask then too."
       )
       .addToggle((toggle) =>
         toggle.setValue(settings.backgroundFetch).onChange(async (value) => {

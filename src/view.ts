@@ -21,6 +21,7 @@ import {
   showNameStatusArgs,
   stagedDiffArgs,
   statusArgs,
+  headAndUpstreamArgs,
   unpushedArgs,
   unstagedDiffArgs,
   untrackedDiffArgs,
@@ -125,6 +126,7 @@ import {
   autoSyncAction,
   autoSyncDivergedNotice,
   branchesPushWouldCreate,
+  scheduledPushDue,
   executePull,
   fetchDue,
   pullNotice,
@@ -368,8 +370,18 @@ export class GitView extends ItemView {
    * every five minutes; it speaks again only when the reason changes.
    */
   private lastAutoPullFailure: string | null = null;
-  /** Same, for the automatic push: a scheduled one retries every fetch. */
+  /**
+   * Same, for the scheduled push. Cleared by a successful push and by any
+   * sync that finds nothing to push, so a failure that comes back after
+   * the branch was in sync is news again.
+   */
   private lastAutoPushFailure: string | null = null;
+  /**
+   * The last scheduled push attempted: HEAD and upstream, and when.
+   * `scheduledPushDue` keeps a push that did not go through from being
+   * retried every five minutes against the same commits.
+   */
+  private lastScheduledPush: { key: string; at: number } | null = null;
   /**
    * The upstream the "auto-sync paused" Notice was last raised for, null
    * while the branch is not diverged. One Notice per diverged spell, not
@@ -598,6 +610,7 @@ export class GitView extends ItemView {
     this.fetchError = null;
     this.lastAutoPullFailure = null;
     this.lastAutoPushFailure = null;
+    this.lastScheduledPush = null;
     this.divergedNoticeFor = null;
     this.folderOverrides = new Map();
 
@@ -3337,21 +3350,24 @@ export class GitView extends ItemView {
             this.status?.ab ?? null
           )
         ) {
-          this.runPush(true);
+          this.runPush("after-commit");
         }
       }
     });
   }
 
   /**
-   * `auto` is a push nobody clicked: the one that follows a commit made
-   * in the pane, or the background clock's. It differs in two ways. It
-   * first runs the push as a dry run, and stops if that push would create
-   * a branch on the remote — a clicked Push never asks, creating the
-   * branch is what that click means. And its failures are prefixed
-   * `Auto-push:` and said once, not on every retry.
+   * `mode` says who asked. A push nobody clicked — `after-commit`, which
+   * follows a commit made in the pane, or `scheduled`, the background
+   * clock's — first runs the push as a dry run, and stops if that push
+   * would create a branch on the remote; a clicked Push never asks,
+   * creating the branch is what that click means. Their failures are
+   * prefixed `Auto-push:`. The scheduled one also raises no progress
+   * Notice and says each failure once, not on every retry.
    */
-  private runPush(auto = false): void {
+  private runPush(mode: "click" | "after-commit" | "scheduled" = "click"): void {
+    const auto = mode !== "click";
+    const scheduled = mode === "scheduled";
     const runner = this.runner;
     const generation = this.configGeneration;
     if (!runner || this.busyAction !== null) return;
@@ -3363,18 +3379,15 @@ export class GitView extends ItemView {
       this.pushBtnEl.setText("Pushing…");
     }
     const upstream = this.status?.upstream;
-    const progress = new Notice(
-      upstream ? `Pushing to ${upstream}…` : "Pushing…",
-      0
-    );
+    // Nobody is waiting on a scheduled push, and it may run while the
+    // window is in the background: no sticky progress Notice for it.
+    const progress = scheduled
+      ? null
+      : new Notice(upstream ? `Pushing to ${upstream}…` : "Pushing…", 0);
     const fail = (text: string): void => {
-      if (!auto) {
-        new Notice(text);
-        return;
-      }
-      const said = `Auto-push: ${text}`;
-      if (said !== this.lastAutoPushFailure) new Notice(said);
-      this.lastAutoPushFailure = said;
+      const said = auto ? `Auto-push: ${text}` : text;
+      if (!scheduled || said !== this.lastAutoPushFailure) new Notice(said);
+      if (scheduled) this.lastAutoPushFailure = said;
     };
     void this.writes.run(async () => {
       try {
@@ -3409,7 +3422,9 @@ export class GitView extends ItemView {
             // belongs in the user's terminal.
             if (res.ok) {
               this.lastAutoPushFailure = null;
-              new Notice(upstream ? `Pushed to ${upstream}` : "Pushed");
+              // Not "to <upstream>": under remote.pushDefault or
+              // push.default=current the push may write elsewhere.
+              new Notice(scheduled ? "Auto-pushed" : "Pushed");
             } else if (res.kind === "timeout") {
               fail(
                 "Push timed out — it may still have completed; check in a terminal."
@@ -3422,7 +3437,7 @@ export class GitView extends ItemView {
             new Notice("Git write cancelled because the repository changed.")
         );
       } finally {
-        progress.hide();
+        progress?.hide();
         this.busyAction = null;
         // Same immediate label restore as runCommit; the button stays
         // disabled until the refresh recomputes push state.
@@ -3547,7 +3562,7 @@ export class GitView extends ItemView {
       // the meantime holds busyAction, and runPush then does nothing; the
       // next fetch asks again.
       if (pushDue && !this.closed && generation === this.configGeneration) {
-        this.runPush(true);
+        this.runPush("scheduled");
       }
     })()
       // Nothing in here is worth an unhandled rejection: the next tick
@@ -3581,12 +3596,26 @@ export class GitView extends ItemView {
     } else {
       this.divergedNoticeFor = null;
     }
+    if (action !== "push") {
+      // Nothing to push: a push failure, if it comes back later, is news.
+      this.lastAutoPushFailure = null;
+      this.lastScheduledPush = null;
+    }
     if (action !== "pull") {
       // Whatever was refused before is no longer what is happening, so
       // the same refusal, if it comes back, is news again.
       this.lastAutoPullFailure = null;
-      return action === "push";
     }
+    if (action === "push") {
+      const tips = await runner.run(headAndUpstreamArgs());
+      if (!tips.ok) return false;
+      const key = tips.stdout.trim();
+      const now = Date.now();
+      if (!scheduledPushDue(this.lastScheduledPush, key, now)) return false;
+      this.lastScheduledPush = { key, at: now };
+      return true;
+    }
+    if (action !== "pull") return false;
     const outcome = await executeFastForward(
       (args) => runner.run(args),
       (args) => runner.run(args, [0], SLOW_TIMEOUT_MS)

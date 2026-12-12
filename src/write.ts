@@ -238,7 +238,7 @@ export type AutoSyncAction = "pull" | "push" | "diverged" | "none";
  *   caller says so once rather than going quiet, because silence here
  *   reads as "auto-sync is broken";
  * - otherwise, and always with no upstream, a gone upstream (pushing would
- *   recreate it), a merge in progress, or background fetch off → `none`.
+ *   recreate it), conflicted files, or background fetch off → `none`.
  */
 export function autoSyncAction(
   settings: BetterGitSettings,
@@ -279,6 +279,29 @@ export function autoSyncDivergedNotice(
     `(${ab.ahead} to push, ${ab.behind} to pull), so nothing was pulled ` +
     "or pushed. Merge or rebase in a terminal; syncing resumes on its own after that."
   );
+}
+
+/**
+ * How long a scheduled push that did not go through waits before trying
+ * the SAME commits against the SAME upstream again. Anything that moves
+ * HEAD or the upstream makes it due at once. Without this, a push that
+ * fails for a reason that will not fix itself (a rejected hook, a branch
+ * the dry run will not recreate, credentials that need a touch) would run
+ * — sticky Notice, Push button, network round trips — every five minutes.
+ */
+export const AUTO_PUSH_RETRY_MS = 30 * 60_000;
+
+/**
+ * Is a scheduled push due? `key` is HEAD and the upstream (the output of
+ * `headAndUpstreamArgs()`); `last` is the previous scheduled attempt, or
+ * null when there was none since the branch last needed no push.
+ */
+export function scheduledPushDue(
+  last: { key: string; at: number } | null,
+  key: string,
+  now: number
+): boolean {
+  return last === null || last.key !== key || now - last.at >= AUTO_PUSH_RETRY_MS;
 }
 
 /**

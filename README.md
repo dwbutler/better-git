@@ -68,7 +68,8 @@ Under Settings → Community plugins → Better Git:
   changes none of your files. Turn it off if your credentials ask for a
   touch or a passphrase on every use, or if you want no network activity
   without a click. On its own it waits while Obsidian is in the
-  background; with automatic pull or push on, it keeps running then.
+  background; with automatic pull or push on, it keeps running then, so
+  credentials that ask for a touch or a sign-in will ask then too.
 - **Pull automatically** (off by default). After a background fetch, the
   pane fast-forwards your branch when it is only behind. It cannot cause a
   merge conflict, because it never merges: if you have commits the upstream
@@ -83,7 +84,8 @@ Under Settings → Community plugins → Better Git:
   it would create a branch on the remote, as it would after the branch was
   deleted there (a merged pull request, say), nothing is pushed and a notice
   says so, rather than quietly bringing the branch back. The scheduled push
-  needs background fetch.
+  needs background fetch. If it fails, it tells you once and tries the same
+  commits again only after 30 minutes, or sooner once something changes.
 
 If your branch and its upstream have **both** moved, neither switch can
 act: there is nothing to fast-forward, and the remote would refuse the

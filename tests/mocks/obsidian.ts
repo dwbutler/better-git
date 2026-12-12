@@ -920,6 +920,8 @@ export class Notice {
   constructor(message?: string) {
     if (typeof message === "string") Notice.messages.push(message);
   }
+  /** A sticky progress Notice is hidden when its work ends. */
+  hide(): void {}
 }
 
 /** Mirrors Obsidian's `parseLinktext`: splits `path#subpath` / `path^block`.
