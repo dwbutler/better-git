@@ -23,7 +23,7 @@ interface Harness {
   /** Every argv handed to the git runner, in order. */
   git: string[][];
   /** Set what `git status` reports from now on. */
-  setStatus(ahead: number, behind: number): void;
+  setStatus(ahead: number, behind: number, untracked?: string[]): void;
   /** Set what `rev-parse HEAD @{upstream}` reports from now on. */
   setTips(tips: string): void;
   /** Set what `git push` (and its dry run) answer from now on. */
@@ -37,12 +37,13 @@ interface Harness {
   push(mode: "scheduled" | "after-commit"): Promise<void>;
 }
 
-function statusText(ahead: number, behind: number): string {
+function statusText(ahead: number, behind: number, untracked: string[] = []): string {
   return [
     "# branch.oid 1111111111111111111111111111111111111111",
     "# branch.head master",
     "# branch.upstream origin/master",
     `# branch.ab +${ahead} -${behind}`,
+    ...untracked.map((p) => `? ${p}`),
     ""
   ].join("\0");
 }
@@ -116,8 +117,8 @@ function makeView(
   return {
     view,
     git,
-    setStatus: (a, b) => {
-      status = statusText(a, b);
+    setStatus: (a, b, u) => {
+      status = statusText(a, b, u);
     },
     setTips: (t) => {
       tips = t;
@@ -227,6 +228,16 @@ describe("autoSync: a merge that did not go through is not repeated as is", () =
     h.moveTips();
     await h.autoSync();
     expect(h.git.filter((a) => a[0] === "merge-tree").length).toBe(4);
+  });
+
+  it("a conflict is not retried just because other notes were edited", async () => {
+    const h = makeView();
+    h.setStatus(6, 1);
+    h.setConflicts(["b.md"]);
+    await h.autoSync();
+    h.setStatus(6, 1, ["today.md"]);
+    await h.autoSync();
+    expect(h.git.filter((a) => a[0] === "merge-tree").length).toBe(2);
   });
 
   it("is forgotten once the branch is no longer diverged", async () => {

@@ -1397,9 +1397,12 @@ forward in it makes the fast-forward refuse. A refused attempt leaves at
 most an unreferenced commit object, which git collects in time.
 
 **A merge that did not go through is not repeated as is.** The view
-remembers HEAD, the upstream and the uncommitted paths it saw
-(`lastRefusedMerge`) and tries again only when one of them changes, or
-after `AUTO_PUSH_RETRY_MS`. Without that, a merge the pre-check cannot
+remembers HEAD and the upstream it saw (`lastRefusedMerge`) and tries
+again only when one of them changes, or after `AUTO_PUSH_RETRY_MS`.
+When the refusal was uncommitted paths in the way, it also tries again
+as soon as those paths change; for any other refusal they are not part
+of the key, because in a vault that is always being edited they change
+on every fetch. Without that, a merge the pre-check cannot
 foresee being refused — an ignored file at an incoming path, a merge in
 progress, a held `index.lock` — would write and **sign** a new commit on
 every fetch, which with a signing key that asks for a touch is a prompt

@@ -393,7 +393,12 @@ export class GitView extends ItemView {
    * cannot see — an ignored file, a merge in progress, a lock — does not
    * write and SIGN a new commit on every fetch.
    */
-  private lastRefusedMerge: { key: string; at: number } | null = null;
+  private lastRefusedMerge: {
+    key: string;
+    at: number;
+    /** Keyed on the uncommitted paths too: only when THEY were in the way. */
+    withPaths: boolean;
+  } | null = null;
   /**
    * The upstream the "auto-sync paused" Notice was last raised for, null
    * while the branch is not diverged. One Notice per diverged spell, not
@@ -3627,9 +3632,17 @@ export class GitView extends ItemView {
       const local = uncommittedPaths(parsed.status);
       const tips = await runner.run(headAndUpstreamArgs());
       if (!tips.ok) return false;
-      const key = `${tips.stdout.trim()}\n${[...local].sort().join("\0")}`;
+      // A refusal over uncommitted paths is retried when those change; any
+      // other (a conflict, or a fast-forward refused for something status
+      // does not list) only when HEAD or the upstream does — in a vault
+      // that is always being edited, the paths change every fetch.
+      const tipsKey = tips.stdout.trim();
+      const pathsKey = `${tipsKey}\n${[...local].sort().join("\0")}`;
+      const last = this.lastRefusedMerge;
       const now = Date.now();
-      if (!scheduledPushDue(this.lastRefusedMerge, key, now)) return false;
+      if (!scheduledPushDue(last, last?.withPaths ? pathsKey : tipsKey, now)) {
+        return false;
+      }
       const outcome = await executeAutoMerge(
         (args, codes) => runner.run(args, codes),
         (args) => runner.run(args, [0], SLOW_TIMEOUT_MS),
@@ -3638,7 +3651,12 @@ export class GitView extends ItemView {
       );
       const text = autoMergeNotice(outcome, upstream);
       if (outcome.kind !== "merged") {
-        this.lastRefusedMerge = { key, at: now };
+        const withPaths = outcome.kind === "in_the_way";
+        this.lastRefusedMerge = {
+          key: withPaths ? pathsKey : tipsKey,
+          at: now,
+          withPaths
+        };
         if (text !== this.lastAutoPullFailure) new Notice(text);
         this.lastAutoPullFailure = text;
         return false;
