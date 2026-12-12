@@ -122,6 +122,8 @@ import {
   executeFastForward,
   executeGitWrite,
   autoPushRefusal,
+  autoSyncAction,
+  autoSyncDivergedNotice,
   branchesPushWouldCreate,
   executePull,
   fetchDue,
@@ -129,8 +131,8 @@ import {
   pullState,
   pushState,
   resetKind,
-  shouldAutoPull,
-  shouldAutoPush
+  shouldAutoPush,
+  syncWhileHidden
 } from "./write";
 
 export const GIT_VIEW_TYPE = "better-git";
@@ -366,6 +368,14 @@ export class GitView extends ItemView {
    * every five minutes; it speaks again only when the reason changes.
    */
   private lastAutoPullFailure: string | null = null;
+  /** Same, for the automatic push: a scheduled one retries every fetch. */
+  private lastAutoPushFailure: string | null = null;
+  /**
+   * The upstream the "auto-sync paused" Notice was last raised for, null
+   * while the branch is not diverged. One Notice per diverged spell, not
+   * one per fetch or per new commit.
+   */
+  private divergedNoticeFor: string | null = null;
 
   /** Loaded commit pages, newest first. */
   private commits: Commit[] = [];
@@ -587,6 +597,8 @@ export class GitView extends ItemView {
     this.lastFetchAttempt = null;
     this.fetchError = null;
     this.lastAutoPullFailure = null;
+    this.lastAutoPushFailure = null;
+    this.divergedNoticeFor = null;
     this.folderOverrides = new Map();
 
     const candidate = this.resolveCandidatePath();
@@ -3332,10 +3344,12 @@ export class GitView extends ItemView {
   }
 
   /**
-   * `auto` is the push that follows a commit with nobody clicking. It
-   * differs in exactly one way: it first runs the push as a dry run, and
-   * stops if that push would create a branch on the remote. A clicked
-   * Push never asks — creating the branch is what that click means.
+   * `auto` is a push nobody clicked: the one that follows a commit made
+   * in the pane, or the background clock's. It differs in two ways. It
+   * first runs the push as a dry run, and stops if that push would create
+   * a branch on the remote — a clicked Push never asks, creating the
+   * branch is what that click means. And its failures are prefixed
+   * `Auto-push:` and said once, not on every retry.
    */
   private runPush(auto = false): void {
     const runner = this.runner;
@@ -3353,6 +3367,15 @@ export class GitView extends ItemView {
       upstream ? `Pushing to ${upstream}…` : "Pushing…",
       0
     );
+    const fail = (text: string): void => {
+      if (!auto) {
+        new Notice(text);
+        return;
+      }
+      const said = `Auto-push: ${text}`;
+      if (said !== this.lastAutoPushFailure) new Notice(said);
+      this.lastAutoPushFailure = said;
+    };
     void this.writes.run(async () => {
       try {
         await executeCapturedWrite(
@@ -3369,7 +3392,7 @@ export class GitView extends ItemView {
                 branchesPushWouldCreate(res.stdout)
               );
               if (refusal !== null) {
-                new Notice(refusal);
+                fail(refusal);
                 return;
               }
               res = null;
@@ -3385,13 +3408,14 @@ export class GitView extends ItemView {
             // for credentials (GIT_TERMINAL_PROMPT=0) — interactive auth
             // belongs in the user's terminal.
             if (res.ok) {
-              new Notice("Pushed");
+              this.lastAutoPushFailure = null;
+              new Notice(upstream ? `Pushed to ${upstream}` : "Pushed");
             } else if (res.kind === "timeout") {
-              new Notice(
+              fail(
                 "Push timed out — it may still have completed; check in a terminal."
               );
             } else {
-              new Notice(`Push failed: ${res.message}`);
+              fail(`Push failed: ${res.message}`);
             }
           },
           () =>
@@ -3462,8 +3486,8 @@ export class GitView extends ItemView {
   }
 
   /**
-   * The background half: fetch, and — only if the user switched it on —
-   * fast-forward. Called from three clocks (the minute tick, window
+   * The background half: fetch, and — only if the user switched them on —
+   * fast-forward or push (`autoSyncAction`). Called from three clocks (the minute tick, window
    * focus, the end of a refresh); `gapMs` is how long since the last
    * fetch that caller insists on, and everything else that could make
    * this the wrong moment is checked here.
@@ -3487,7 +3511,11 @@ export class GitView extends ItemView {
     // No upstream, nothing to compare against — and no reason to touch
     // the network for a repository that has never been given a remote.
     if (!this.status || this.status.upstream === null) return;
-    if (this.contentEl.ownerDocument.hidden) return;
+    if (
+      this.contentEl.ownerDocument.hidden &&
+      !syncWhileHidden(this.plugin.settings)
+    )
+      return;
     const now = Date.now();
     if (!fetchDue(now, this.lastFetchAttempt, gapMs)) return;
     this.lastFetchAttempt = now;
@@ -3499,18 +3527,28 @@ export class GitView extends ItemView {
       if (epoch === this.fetchEpoch) {
         this.fetchError = fetched.ok ? null : fetched.message;
       }
-      if (!fetched.ok || !this.plugin.settings.autoPull) return;
+      const { autoPull, autoPush } = this.plugin.settings;
+      if (!fetched.ok || !(autoPull || autoPush)) return;
+      let pushDue = false;
       await this.writes.run(() =>
         executeCapturedWrite(
           generation,
           () => this.configGeneration,
           async () => {
             // The pane may have closed while this waited its turn.
-            if (!this.closed) await this.autoPull(runner);
+            if (!this.closed) pushDue = await this.autoSync(runner);
           },
           () => {}
         )
       );
+      // The push goes through the ordinary Push path — its own queue
+      // slot, button state and dry run — so a scheduled push can fail in
+      // no way a click could not. A commit or pull the user started in
+      // the meantime holds busyAction, and runPush then does nothing; the
+      // next fetch asks again.
+      if (pushDue && !this.closed && generation === this.configGeneration) {
+        this.runPush(true);
+      }
     })()
       // Nothing in here is worth an unhandled rejection: the next tick
       // simply tries again.
@@ -3525,20 +3563,30 @@ export class GitView extends ItemView {
    * The queued half of a background sync. Decided on a status read HERE,
    * after the fetch and inside the queue: the pane's cached status
    * predates the fetch, and a commit may have been queued ahead of this.
+   * Pulls in place; returns true when the caller should push.
    */
-  private async autoPull(runner: GitRunner): Promise<void> {
+  private async autoSync(runner: GitRunner): Promise<boolean> {
     const settings = this.plugin.settings;
     const res = await runner.run(statusArgs());
-    if (!res.ok) return;
+    if (!res.ok) return false;
     const parsed = parseStatus(res.stdout);
-    if (!parsed.ok) return;
-    if (!shouldAutoPull(settings, parsed.status)) {
+    if (!parsed.ok) return false;
+    const action = autoSyncAction(settings, parsed.status);
+    const { upstream, ab } = parsed.status;
+    if (action === "diverged" && upstream !== null && ab !== null) {
+      if (this.divergedNoticeFor !== upstream) {
+        new Notice(autoSyncDivergedNotice(upstream, ab));
+      }
+      this.divergedNoticeFor = upstream;
+    } else {
+      this.divergedNoticeFor = null;
+    }
+    if (action !== "pull") {
       // Whatever was refused before is no longer what is happening, so
       // the same refusal, if it comes back, is news again.
       this.lastAutoPullFailure = null;
-      return;
+      return action === "push";
     }
-    const upstream = parsed.status.upstream;
     const outcome = await executeFastForward(
       (args) => runner.run(args),
       (args) => runner.run(args, [0], SLOW_TIMEOUT_MS)
@@ -3553,6 +3601,7 @@ export class GitView extends ItemView {
       if (text !== this.lastAutoPullFailure) new Notice(text);
       this.lastAutoPullFailure = text;
     }
+    return false;
   }
 
   private runWrite(label: "Stage" | "Unstage", change: FileChange): void {

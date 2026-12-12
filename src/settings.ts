@@ -17,7 +17,10 @@ export interface BetterGitSettings {
    * there is nothing new to pull.
    */
   autoPull: boolean;
-  /** Push after each commit made in the pane. */
+  /**
+   * Push when the branch is only ahead: after each background fetch
+   * (needs `backgroundFetch`), and right after each commit made in the pane.
+   */
   autoPush: boolean;
 }
 

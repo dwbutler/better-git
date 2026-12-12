@@ -165,10 +165,11 @@ export function pullState(
 }
 
 /**
- * Push by itself after a commit made in the pane? Only to an upstream
- * that exists: with none there is nowhere to push, and with the remote
- * branch gone a push would recreate it — fine when the user clicks Push,
- * too surprising to do unasked.
+ * Push by itself right after a commit made in the pane? Only to an
+ * upstream that exists: with none there is nowhere to push, and with the
+ * remote branch gone a push would recreate it — fine when the user clicks
+ * Push, too surprising to do unasked. (Commits made anywhere else are
+ * pushed on the background clock instead: see `autoSyncAction`.)
  *
  * This is the cheap first gate, on what git already knows. It cannot see
  * a branch deleted on the remote but not yet pruned here; the dry run
@@ -220,6 +221,41 @@ export function autoPushRefusal(created: string[]): string | null {
   );
 }
 
+export type AutoSyncAction = "pull" | "push" | "diverged" | "none";
+
+/**
+ * What the background clock does after a successful fetch. `status` must
+ * be read AFTER the fetch: the counts before it are stale.
+ *
+ * - strictly behind → `pull` (fast-forward), if auto-pull is on;
+ * - strictly ahead → `push`, if auto-push is on. Whoever made the commits
+ *   — the pane, a terminal, an agent — they are pushed: an automatic push
+ *   that only followed the pane's own commits left a vault that agents
+ *   commit to permanently ahead, until someone else pushed and the branch
+ *   diverged;
+ * - both → `diverged`, if either switch is on. Neither can act: a
+ *   fast-forward is impossible and the remote would reject the push. The
+ *   caller says so once rather than going quiet, because silence here
+ *   reads as "auto-sync is broken";
+ * - otherwise, and always with no upstream, a gone upstream (pushing would
+ *   recreate it), a merge in progress, or background fetch off → `none`.
+ */
+export function autoSyncAction(
+  settings: BetterGitSettings,
+  status: Pick<GitStatus, "upstream" | "ab" | "conflicted">
+): AutoSyncAction {
+  if (!settings.backgroundFetch) return "none";
+  if (status.upstream === null || status.ab === null) return "none";
+  if (status.conflicted.length > 0) return "none";
+  const { ahead, behind } = status.ab;
+  if (ahead > 0 && behind > 0) {
+    return settings.autoPull || settings.autoPush ? "diverged" : "none";
+  }
+  if (behind > 0) return settings.autoPull ? "pull" : "none";
+  if (ahead > 0) return settings.autoPush ? "push" : "none";
+  return "none";
+}
+
 /**
  * Pull by itself after a background fetch? Only when the branch is
  * strictly behind — nothing local to reconcile, so the fast-forward
@@ -230,15 +266,30 @@ export function shouldAutoPull(
   settings: BetterGitSettings,
   status: Pick<GitStatus, "upstream" | "ab" | "conflicted">
 ): boolean {
+  return autoSyncAction(settings, status) === "pull";
+}
+
+/** The Notice, once per diverged spell, when auto-sync can do nothing. */
+export function autoSyncDivergedNotice(
+  upstream: string,
+  ab: { ahead: number; behind: number }
+): string {
   return (
-    settings.backgroundFetch &&
-    settings.autoPull &&
-    status.upstream !== null &&
-    status.ab !== null &&
-    status.ab.behind > 0 &&
-    status.ab.ahead === 0 &&
-    status.conflicted.length === 0
+    `Auto-sync paused: this branch and ${upstream} have both moved ` +
+    `(${ab.ahead} to push, ${ab.behind} to pull), so nothing was pulled ` +
+    "or pushed. Merge or rebase in a terminal; syncing resumes on its own after that."
   );
+}
+
+/**
+ * May the background clock run while the window is hidden (minimized,
+ * another Space, covered)? A fetch alone only refreshes counts nobody is
+ * looking at, so not then. With auto-pull or auto-push on, the sync IS
+ * the point, and an Obsidian left in the background is exactly when
+ * other tools commit to the vault.
+ */
+export function syncWhileHidden(settings: BetterGitSettings): boolean {
+  return settings.backgroundFetch && (settings.autoPull || settings.autoPush);
 }
 
 /** How often the open pane fetches by itself. */

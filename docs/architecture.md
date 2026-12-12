@@ -1186,8 +1186,12 @@ default), `maybeSync()` (`view.ts`) runs a bare `git fetch`:
 - when the window regains focus, at most once a minute;
 - every five minutes otherwise.
 
-It is skipped when the branch has no upstream, when the window is hidden,
-and while a commit, pull or push is running. The gap is measured from
+It is skipped when the branch has no upstream and while a commit, pull or
+push is running. It is also skipped while the window is hidden (minimized,
+on another Space, covered) — unless automatic pull or push is on
+(`syncWhileHidden()`): a bare fetch only refreshes counts nobody is
+looking at, but an automatic sync is the point, and an Obsidian left in
+the background is exactly when other tools commit to the vault. The gap is measured from
 when the last fetch **started**, so a failing fetch waits like any other
 rather than retrying at once.
 
@@ -1219,9 +1223,9 @@ Off by default, and it acts only while background fetch is on — without a
 fetch there is nothing new to pull. After a successful background fetch,
 a queued operation re-reads status and runs `executeFastForward()` — the
 same second half a clicked Pull runs, with no second fetch — only if
-`shouldAutoPull()` says so: an upstream, **behind and not ahead**, and
-no conflicted rows. A diverged branch is never auto-pulled; the header's
-`↑N ↓N` is the signal, and Pull explains when clicked.
+`autoSyncAction()` (`write.ts`) says `pull`: an upstream, **behind and
+not ahead**, and no conflicted rows. A diverged branch is never
+auto-pulled; see *A diverged branch pauses both* below.
 
 The status is re-read there, rather than taken from the pane, because
 the pane's cached status predates the fetch.
@@ -1237,12 +1241,31 @@ event as any other external edit — but it is why the switch is opt-in.
 
 ### Automatic push
 
-Off by default. After a **successful commit made in the pane**,
-`runCommit()` calls the ordinary `runPush()` — same queue, same button
-state, same Notices — if `shouldAutoPush()` allows it: the branch has an
-upstream and git does not already report it gone. With the upstream
-gone, a clicked Push recreates the remote branch; doing that unasked
-would be a surprise, so the automatic one does not.
+Off by default. It pushes at two moments, both through the ordinary
+`runPush()` — same queue, same button state, same Notices:
+
+- **On the background clock.** After each successful background fetch,
+  the same queued step that decides on auto-pull re-reads status, and
+  `autoSyncAction()` says `push` when the branch is **ahead and not
+  behind**, with an upstream git does not report gone and no conflicted
+  rows. The push is then requested after that step, in its own queue slot
+  (`maybeSync()`); a commit or pull the user started meanwhile holds the
+  button state, the push does nothing, and the next fetch asks again.
+  Whoever made the commits — the pane, a terminal, an agent — they are
+  pushed. It needs background fetch on: the fetch is what makes the
+  behind count fresh enough to know the push will not be rejected.
+- **Right after a successful commit made in the pane**, `runCommit()`
+  pushes if `shouldAutoPush()` allows it: the branch has an upstream and
+  git does not already report it gone. This needs no fetch, and does not
+  wait for the clock.
+
+An earlier version pushed only after the pane's own commits. In a vault
+that agents commit to, that left the branch ahead indefinitely, until
+something else pushed to the remote and the branch diverged — at which
+point neither switch could act, silently.
+
+With the upstream gone, a clicked Push recreates the remote branch; doing
+that unasked would be a surprise, so neither automatic push does.
 
 **So the automatic push does a dry run first.** `shouldAutoPush()` only
 knows what git knows, and that is not enough: the pane's fetch does not
@@ -1273,9 +1296,25 @@ The dry run and the push are two commands, so a branch deleted in the
 instant between them is still recreated; that is the same accepted
 process-level race as the restore guard above.
 
-Commits made anywhere else — a terminal, an agent, another plugin — are
-not pushed. A push the remote rejects (it has commits you lack) fails
-with git's message exactly as a click would.
+A push the remote rejects (it has commits you lack, newer than the last
+fetch) fails with git's message exactly as a click would. Every failure
+of an automatic push — rejected, unreachable, timed out, or stopped by the
+dry run — is prefixed `Auto-push:` and said **once**; the clock retries
+quietly on each later fetch, and speaks again only when the message
+changes or after a push has succeeded. A successful push says
+`Pushed to <upstream>`.
+
+### A diverged branch pauses both
+
+Ahead **and** behind, `autoSyncAction()` says `diverged` whenever either
+switch is on: a fast-forward is impossible and the remote would reject the
+push, so neither acts. That case raises a Notice — `Auto-sync paused`,
+naming the upstream and both counts, saying nothing was pulled or pushed
+and to merge or rebase in a terminal — **once per diverged spell**
+(`divergedNoticeFor`), not on every fetch or every new commit. Once the
+branch is no longer diverged the bookkeeping clears, so a later
+divergence is news again. Resolving the divergence stays the user's job:
+pull only fast-forwards (above).
 
 ### Only while the pane is open
 

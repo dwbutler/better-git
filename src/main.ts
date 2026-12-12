@@ -280,12 +280,12 @@ class BetterGitSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Fetch in the background")
       .setDesc(
-        "While the Git pane is open, run git fetch when it opens, when the window regains focus, and every five minutes, so the count of commits to pull stays current. Fetching changes none of your files."
+        "While the Git pane is open, run git fetch when it opens, when the window regains focus, and every five minutes, so the count of commits to pull stays current. Fetching changes none of your files. With automatic pull or push on, this keeps running while Obsidian is in the background."
       )
       .addToggle((toggle) =>
         toggle.setValue(settings.backgroundFetch).onChange(async (value) => {
           await this.host.updateSettings({ backgroundFetch: value });
-          // Auto-pull's row depends on this one.
+          // Auto-pull's row depends on this one, and auto-push's schedule.
           this.display();
         })
       );
@@ -293,7 +293,7 @@ class BetterGitSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Pull automatically")
       .setDesc(
-        "After a background fetch, fast-forward this branch when it is only behind its upstream. Never merges or rebases: if you have commits the upstream lacks, or uncommitted edits to a file the new commits change, nothing is pulled. Needs background fetch."
+        "After a background fetch, fast-forward this branch when it is only behind its upstream. Never merges or rebases: if you have commits the upstream lacks, or uncommitted edits to a file the new commits change, nothing is pulled, and a Notice says so once. Needs background fetch."
       )
       .addToggle((toggle) =>
         toggle
@@ -305,7 +305,7 @@ class BetterGitSettingTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName("Push automatically")
       .setDesc(
-        "Push after each commit you make in the Git pane, when the branch has an upstream. Commits made elsewhere are not pushed."
+        "After each background fetch, push this branch when it has commits its upstream lacks and is not behind it — commits made anywhere: in the Git pane, a terminal, or another tool. Also pushes right after each commit you make in the pane. Never force-pushes, and never pushes a branch the remote no longer has. The scheduled push needs background fetch."
       )
       .addToggle((toggle) =>
         toggle

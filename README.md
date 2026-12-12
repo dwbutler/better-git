@@ -67,19 +67,28 @@ Under Settings → Community plugins → Better Git:
   five minutes, so the ↓ count of commits to pull stays current. Fetching
   changes none of your files. Turn it off if your credentials ask for a
   touch or a passphrase on every use, or if you want no network activity
-  without a click.
+  without a click. On its own it waits while Obsidian is in the
+  background; with automatic pull or push on, it keeps running then.
 - **Pull automatically** (off by default). After a background fetch, the
   pane fast-forwards your branch when it is only behind. It cannot cause a
   merge conflict, because it never merges: if you have commits the upstream
   lacks, or the new commits touch a file you have uncommitted edits to or
   would replace an untracked file of yours, it pulls nothing and tells you
   once.
-- **Push automatically** (off by default). Pushes after each commit you make
-  in the pane, when the branch has an upstream. Commits made elsewhere are
-  not pushed. It first checks what the push would do: if it would create a
-  branch on the remote, as it would after the branch was deleted there (a
-  merged pull request, say), nothing is pushed and a notice says so, rather
-  than quietly bringing the branch back.
+- **Push automatically** (off by default). After each background fetch, the
+  pane pushes your branch when it has commits the upstream lacks and is not
+  behind it, whoever made those commits: you in the pane, a terminal, or
+  another tool committing to the vault. It also pushes right after each
+  commit you make in the pane. It first checks what the push would do: if
+  it would create a branch on the remote, as it would after the branch was
+  deleted there (a merged pull request, say), nothing is pushed and a notice
+  says so, rather than quietly bringing the branch back. The scheduled push
+  needs background fetch.
+
+If your branch and its upstream have **both** moved, neither switch can
+act: there is nothing to fast-forward, and the remote would refuse the
+push. A notice says so once, with both counts; merge or rebase in a
+terminal and syncing resumes by itself.
 
 All three act only while the Git pane is open.
 

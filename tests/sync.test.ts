@@ -18,6 +18,7 @@ import { describe, expect, it } from "vitest";
 import {
   fastForwardArgs,
   fetchArgs,
+  pushArgs,
   pushDryRunArgs,
   statusArgs
 } from "../src/commands";
@@ -35,7 +36,10 @@ import {
   pullNotice,
   pullState,
   shouldAutoPull,
-  shouldAutoPush
+  shouldAutoPush,
+  autoSyncAction,
+  autoSyncDivergedNotice,
+  syncWhileHidden
 } from "../src/write";
 
 describe("parseSettings", () => {
@@ -205,6 +209,98 @@ describe("shouldAutoPull", () => {
     ).toBe(false);
     expect(
       shouldAutoPull(on, { upstream: "origin/x", ab: null, conflicted: [] })
+    ).toBe(false);
+  });
+});
+
+describe("autoSyncAction", () => {
+  const both = { ...DEFAULT_SETTINGS, autoPull: true, autoPush: true };
+  const status = (
+    ahead: number,
+    behind: number,
+    conflicted: number = 0
+  ): Parameters<typeof autoSyncAction>[1] => ({
+    upstream: "origin/main",
+    ab: { ahead, behind },
+    conflicted: Array.from({ length: conflicted }, (_, i) => ({
+      path: `c${i}.md`,
+      kind: "conflicted" as const,
+      area: "conflicted" as const
+    }))
+  });
+
+  it("does nothing by default, whatever the counts", () => {
+    for (const [a, b] of [[0, 0], [2, 0], [0, 2], [2, 2]]) {
+      expect(autoSyncAction(DEFAULT_SETTINGS, status(a, b))).toBe("none");
+    }
+  });
+
+  it("pushes commits made anywhere when strictly ahead", () => {
+    expect(autoSyncAction({ ...DEFAULT_SETTINGS, autoPush: true }, status(6, 0))).toBe("push");
+    expect(autoSyncAction(both, status(1, 0))).toBe("push");
+  });
+
+  it("pulls when strictly behind", () => {
+    expect(autoSyncAction({ ...DEFAULT_SETTINGS, autoPull: true }, status(0, 1))).toBe("pull");
+    expect(autoSyncAction(both, status(0, 4))).toBe("pull");
+  });
+
+  it("each switch acts only in its own direction", () => {
+    expect(autoSyncAction({ ...DEFAULT_SETTINGS, autoPull: true }, status(3, 0))).toBe("none");
+    expect(autoSyncAction({ ...DEFAULT_SETTINGS, autoPush: true }, status(0, 3))).toBe("none");
+  });
+
+  it("reports DIVERGED instead of pulling or pushing, with either switch on", () => {
+    expect(autoSyncAction(both, status(6, 1))).toBe("diverged");
+    expect(autoSyncAction({ ...DEFAULT_SETTINGS, autoPush: true }, status(6, 1))).toBe("diverged");
+    expect(autoSyncAction({ ...DEFAULT_SETTINGS, autoPull: true }, status(6, 1))).toBe("diverged");
+  });
+
+  it("in sync: nothing", () => {
+    expect(autoSyncAction(both, status(0, 0))).toBe("none");
+  });
+
+  it("never mid-merge", () => {
+    expect(autoSyncAction(both, status(2, 0, 1))).toBe("none");
+    expect(autoSyncAction(both, status(0, 2, 1))).toBe("none");
+  });
+
+  it("needs background fetch on: the schedule is the fetch's", () => {
+    expect(autoSyncAction({ ...both, backgroundFetch: false }, status(2, 0))).toBe("none");
+  });
+
+  it("never without an upstream, and never recreates a gone one", () => {
+    expect(autoSyncAction(both, { upstream: null, ab: null, conflicted: [] })).toBe("none");
+    expect(
+      autoSyncAction(both, { upstream: "origin/feature-x", ab: null, conflicted: [] })
+    ).toBe("none");
+  });
+});
+
+describe("autoSyncDivergedNotice", () => {
+  it("names the upstream and both counts, and says what to do", () => {
+    const text = autoSyncDivergedNotice("origin/master", { ahead: 6, behind: 1 });
+    expect(text).toContain("origin/master");
+    expect(text).toContain("6 to push");
+    expect(text).toContain("1 to pull");
+    expect(text).toContain("nothing was pulled or pushed");
+    expect(text).toContain("Merge or rebase in a terminal");
+  });
+});
+
+describe("syncWhileHidden", () => {
+  it("a bare fetch waits for the window to be visible", () => {
+    expect(syncWhileHidden(DEFAULT_SETTINGS)).toBe(false);
+  });
+
+  it("auto-pull or auto-push keeps the clock running in the background", () => {
+    expect(syncWhileHidden({ ...DEFAULT_SETTINGS, autoPush: true })).toBe(true);
+    expect(syncWhileHidden({ ...DEFAULT_SETTINGS, autoPull: true })).toBe(true);
+  });
+
+  it("not without background fetch", () => {
+    expect(
+      syncWhileHidden({ ...DEFAULT_SETTINGS, backgroundFetch: false, autoPush: true })
     ).toBe(false);
   });
 });
@@ -771,6 +867,56 @@ describe("the automatic push's dry run (real git)", () => {
     git(local, "remote", "set-url", "origin", join(local, "..", "gone.git"));
     const res = await new GitRunner(local).run(pushDryRunArgs());
     expect(res.ok).toBe(false);
+  });
+});
+
+describe("the background clock's decision after a fetch (real git)", () => {
+  const both = { ...DEFAULT_SETTINGS, autoPull: true, autoPush: true };
+
+  /** What maybeSync + autoSync decide: fetch, re-read status, decide. */
+  async function afterFetch(dir: string): Promise<ReturnType<typeof autoSyncAction>> {
+    const runner = new GitRunner(dir);
+    const fetched = await runner.run(fetchArgs());
+    if (!fetched.ok) throw new Error(fetched.message);
+    const res = await runner.run(statusArgs());
+    if (!res.ok) throw new Error(res.message);
+    const parsed = parseStatus(res.stdout);
+    if (!parsed.ok) throw new Error(parsed.error);
+    return autoSyncAction(both, parsed.status);
+  }
+
+  it("commits made OUTSIDE the pane (a terminal, an agent) are pushed", async () => {
+    const { local, other } = fixture();
+    // Plain git, as an agent would: nothing the pane saw being made.
+    commit(local, "a.md", "agent edit 1\n");
+    commit(local, "b.md", "agent edit 2\n");
+
+    expect(await afterFetch(local)).toBe("push");
+
+    const runner = new GitRunner(local);
+    const dry = await runner.run(pushDryRunArgs());
+    expect(dry.ok).toBe(true);
+    expect(branchesPushWouldCreate(dry.ok ? dry.stdout : "")).toEqual([]);
+    expect((await runner.run(pushArgs())).ok).toBe(true);
+
+    git(other, "pull", "-q", "--ff-only");
+    expect(git(other, "rev-parse", "HEAD")).toBe(git(local, "rev-parse", "HEAD"));
+    expect(await afterFetch(local)).toBe("none");
+  });
+
+  it("a remote that moved while local commits sat unpushed: diverged, neither pulls nor pushes", async () => {
+    const { local, other } = fixture();
+    commit(other, "b.md", "from elsewhere\n", true);
+    commit(local, "a.md", "local\n");
+
+    expect(await afterFetch(local)).toBe("diverged");
+    expect(await ab(local)).toEqual({ ahead: 1, behind: 1 });
+  });
+
+  it("strictly behind: pull", async () => {
+    const { local, other } = fixture();
+    commit(other, "b.md", "from elsewhere\n", true);
+    expect(await afterFetch(local)).toBe("pull");
   });
 });
 
