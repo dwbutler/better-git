@@ -48,6 +48,15 @@ plugin", and enter `dwbutler/better-git`.
 `<your vault>/.obsidian/plugins/better-git/`, then reload Obsidian and enable
 the plugin under Settings → Community plugins.
 
+**Checking a download.** From 1.1.4 on, releases are built by GitHub Actions
+from the tagged commit, and each file carries a GitHub build attestation.
+With the `gh` CLI, this confirms a file came from that build of this
+repository:
+
+```bash
+gh attestation verify main.js --repo dwbutler/better-git
+```
+
 ## Requirements
 
 - **Desktop only.** The plugin runs the `git` program, which mobile Obsidian

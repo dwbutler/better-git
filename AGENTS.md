@@ -54,6 +54,13 @@ your working directory.
 
 Release needs a git remote and the `gh` CLI logged in as the repository
 owner; read the header of `scripts/release.sh` before running it for real.
+The script checks, builds and tags; pushing the tag runs
+`.github/workflows/release.yml`, which builds the tagged commit on GitHub,
+attests `main.js`, `manifest.json` and `styles.css`, and creates the release
+as a draft. The script watches that run, refuses if the draft's assets
+differ from the local build or their attestations do not verify, and only
+then publishes it. The same workflow runs install, tests and build
+(publishing nothing) on every branch push.
 
 ## How a change is made
 

@@ -20,8 +20,9 @@
  * websocket, no extra dependency), with a fixture that reproduces the
  * pane's element nesting (root → body → detail → scroller → section →
  * rows) and stubs the theme variables the rules read. Skipped —
- * visibly, as a skip — where no Chrome binary is found (CI, a machine
- * without it); set CHROME_BIN to point at one. That skip is the honest
+ * visibly, as a skip — where no Chrome binary is found (a machine
+ * without it; GitHub's ubuntu-latest runners have one, so it runs in the
+ * release workflow); set CHROME_BIN to point at one. That skip is the honest
  * limit of this coverage: the suite cannot see layout without a
  * browser, and this is the one test that borrows one.
  *

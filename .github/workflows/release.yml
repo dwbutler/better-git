@@ -1,0 +1,94 @@
+# Builds Better Git's release assets on GitHub, attests their provenance,
+# and creates the GitHub release the Obsidian community directory reads, AS
+# A DRAFT.
+#
+# A pushed version tag (`npm run release` pushes one; read the header of
+# scripts/release.sh) runs the `release` job. Every other push runs only
+# `check`: the same install, tests and build, with nothing published, so a
+# branch shows it builds on Linux before it is tagged.
+#
+# The draft is created only AFTER the attestation exists, and it stays a
+# draft: release.sh waits for this run, checks the draft's assets are
+# byte-identical to its own local build and that each one's attestation
+# verifies, and only then publishes it. The directory scans a release the
+# moment it is published, so nothing unverified ever reaches it.
+#
+# Actions are pinned to commit SHAs (the comment names the release) so a
+# moved tag cannot change what runs with write access.
+
+name: Release
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: The build leaves the tree clean
+        # styles.css is committed AND generated: a difference means the
+        # committed copy is stale.
+        run: git diff --exit-code
+
+  release:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the release
+      id-token: write # sign the attestation
+      attestations: write # store the attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # No npm cache in the job that can write: a cache saved by another
+      # ref is not worth trusting here, and npm ci is fast enough.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The tag is exactly the manifest version
+        run: |
+          version="$(node -p 'require("./manifest.json").version')"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME is not the manifest version $version"
+            exit 1
+          fi
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - name: The build leaves the tree clean
+        run: git diff --exit-code
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            main.js
+            manifest.json
+            styles.css
+      - name: Create the release as a draft (release.sh publishes it)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --notes "Better Git $GITHUB_REF_NAME" \
+            main.js manifest.json styles.css

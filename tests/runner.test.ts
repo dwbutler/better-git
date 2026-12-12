@@ -1809,17 +1809,21 @@ describe("ancestor collision (real git)", () => {
     h.restore(row("Notes/a.md"));
     await h.settle();
 
-    expect(Notice.messages).toHaveLength(1);
-    expect(Notice.messages[0]).toContain("is not a folder");
     if (CASE_INSENSITIVE) {
-      // Only where the volume can express the hazard are the bytes at
-      // stake; elsewhere `Notes` and `notes` are different entries and
-      // the restore would have been harmless. The REFUSAL above is
-      // asserted either way, because that is the plugin's own code.
-      expect(readFileSync(join(dir, "notes"), "utf8")).toBe(
-        "PRECIOUS, LOWER CASE\n"
-      );
+      // Here `notes` IS the `Notes` the restore would write through, so
+      // only the filesystem walk stands between git and those bytes.
+      expect(Notice.messages).toHaveLength(1);
+      expect(Notice.messages[0]).toContain("is not a folder");
+    } else {
+      // On a case-sensitive volume (Linux, CI) `Notes` and `notes` are
+      // different entries: `lstat("Notes")` finds nothing, nothing is in
+      // the way, and refusing would be wrong.
+      expect(Notice.messages).toEqual([]);
     }
+    // Either way, the file in the way keeps its bytes.
+    expect(readFileSync(join(dir, "notes"), "utf8")).toBe(
+      "PRECIOUS, LOWER CASE\n"
+    );
     rmSync(dir, { recursive: true, force: true });
   });
 

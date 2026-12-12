@@ -1,6 +1,9 @@
 /**
  * `scripts/release.sh` — the tag, the assets, the account assertion, and the
- * one-repository guarantee.
+ * one-repository guarantee. The release itself is published by
+ * `.github/workflows/release.yml` (tests/scripts/release-workflow.test.ts);
+ * the script's real-run half, which waits for that release and checks it,
+ * needs GitHub and is exercised by releasing.
  *
  * EVERY CASE IS A DRY RUN AGAINST A SCRATCH GIT REPO, except the ones that
  * pin that a real run cannot get past the account assertion. The scratch
@@ -175,7 +178,30 @@ describe("the dry run", { timeout: SCRIPT_TIMEOUT_MS }, () => {
     for (const asset of ["main.js", "manifest.json", "styles.css"]) {
       expect(run.stdout, `${asset} is what Obsidian installs`).toContain(asset);
     }
-    expect(run.stdout).toContain("gh release create 1.2.3");
+    expect(run.stdout).toContain("gh release download 1.2.3");
+  });
+
+  it("verifies the workflow's draft, bytes and attestations, before publishing it", () => {
+    addRemote("origin", "git@github.com:some-owner/some-plugin.git");
+
+    const run = release();
+
+    expect(run.status, run.stderr).toBe(0);
+    const out = run.stdout;
+    expect(out).toContain(".github/workflows/release.yml");
+    expect(out).not.toContain("gh release create");
+    expect(out).toContain("DRAFT");
+    const steps = [
+      "gh run watch",
+      "gh release download 1.2.3",
+      "byte for byte",
+      "gh attestation verify <each asset> --repo some-owner/some-plugin --hostname github.com",
+      "--source-ref refs/tags/1.2.3 --source-digest ",
+      "--signer-workflow github.com/some-owner/some-plugin/.github/workflows/release.yml --deny-self-hosted-runners",
+      "gh release edit 1.2.3 --repo github.com/some-owner/some-plugin --draft=false"
+    ].map((step) => out.indexOf(step));
+    for (const at of steps) expect(at).toBeGreaterThan(-1);
+    expect([...steps].sort((a, b) => a - b)).toEqual(steps);
   });
 
   it("creates NOTHING — no tag, no build output — and says so", () => {
@@ -352,10 +378,16 @@ describe("the tag and the release target ONE repository", { timeout: SCRIPT_TIME
     expect(tags()).toEqual([]);
   });
 
-  it("passes --verify-tag, so `gh` cannot mint a tag of its own", () => {
-    addRemote("origin", "https://github.com/right-owner/right-repo.git");
+  it("verifies attestations against the very repository it pushes to", () => {
+    addRemote("aaa", "git@github.com:wrong-owner/wrong-repo.git");
+    addRemote("origin", "https://ghe.example.com/right-owner/right-repo.git");
 
-    expect(release().stdout).toContain("--verify-tag");
+    const run = release();
+
+    expect(run.status, run.stderr).toBe(0);
+    expect(run.stdout).toContain(
+      "--repo right-owner/right-repo --hostname ghe.example.com"
+    );
   });
 
   it("refuses a remote it cannot read an owner/name out of", () => {

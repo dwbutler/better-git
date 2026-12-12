@@ -19,9 +19,12 @@ writeFileSync(
     `${readFileSync("styles/git.css", "utf8")}`
 );
 
-// The released main.js is produced by exactly this configuration:
+// The released main.js is produced by exactly this configuration, twice:
 // scripts/release.sh runs `npm run build` (production) from a clean tree at
-// the commit it tags.
+// the commit it tags, and .github/workflows/release.yml runs it again on
+// GitHub for the release. The two must match byte for byte (release.sh
+// refuses to publish otherwise), so nothing machine- or time-specific may
+// reach the bundle.
 await esbuild.build({
   bundle: true,
   external: [
