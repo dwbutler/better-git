@@ -31,6 +31,8 @@ interface Harness {
   /** Set what `git merge-tree` answers: conflicted paths, or none. */
   setConflicts(paths: string[]): void;
   autoSync(): Promise<boolean>;
+  /** Make the HEAD/upstream pair read differently from now on. */
+  moveTips(): void;
   /** Run a push of `mode` to completion. */
   push(mode: "scheduled" | "after-commit"): Promise<void>;
 }
@@ -68,16 +70,24 @@ function makeView(
   bag.lastAutoPullFailure = null;
   bag.lastAutoPushFailure = null;
   bag.lastScheduledPush = null;
+  bag.lastRefusedMerge = null;
   bag.divergedNoticeFor = null;
   bag.writes = new SerialQueue();
   bag.scheduler = { trigger: () => {} };
   const runner = {
-    run: async (args: string[]): Promise<GitResult> => {
+    run: async (args: string[], codes: number[] = [0]): Promise<GitResult> => {
       git.push(args);
       if (args[0] === "status") return { ok: true, stdout: status };
+      if (args[0] === "rev-parse" && args.includes("--verify")) {
+        return { ok: true, stdout: tips.split("\n")[0] };
+      }
       if (args[0] === "rev-parse") return { ok: true, stdout: tips };
       if (args[0] === "symbolic-ref") return { ok: true, stdout: "refs/heads/master\n" };
       if (args[0] === "merge-tree") {
+        // A conflict is exit 1, as in git.
+        if (conflicts.length > 0 && !codes.includes(1)) {
+          return { ok: false, kind: "failed", message: "", exitCode: 1 } as GitResult;
+        }
         return { ok: true, stdout: ["1".repeat(40), ...conflicts, ""].join("\0") };
       }
       if (args[0] === "commit-tree") return { ok: true, stdout: `${MERGE}\n` };
@@ -117,6 +127,9 @@ function makeView(
     },
     setConflicts: (p) => {
       conflicts = p;
+    },
+    moveTips: () => {
+      tips = `ddd\n${tips.split("\n")[1]}`;
     },
     autoSync: () => priv.autoSync(runner),
     push: async (mode) => {
@@ -200,6 +213,32 @@ describe("autoSync: a diverged branch, auto-pull on", () => {
     expect(said).toHaveLength(1);
     expect(said[0]).toContain("b.md");
     expect(h.git.some((a) => a[0] === "commit-tree")).toBe(false);
+  });
+});
+
+describe("autoSync: a merge that did not go through is not repeated as is", () => {
+  it("the same HEAD, upstream and uncommitted paths: not retried; any change: retried", async () => {
+    const h = makeView();
+    h.setStatus(6, 1);
+    h.setConflicts(["b.md"]);
+    await h.autoSync();
+    await h.autoSync();
+    expect(h.git.filter((a) => a[0] === "merge-tree").length).toBe(2); // once, plus the naming re-run
+    h.moveTips();
+    await h.autoSync();
+    expect(h.git.filter((a) => a[0] === "merge-tree").length).toBe(4);
+  });
+
+  it("is forgotten once the branch is no longer diverged", async () => {
+    const h = makeView();
+    h.setStatus(6, 1);
+    h.setConflicts(["b.md"]);
+    await h.autoSync();
+    h.setStatus(0, 0);
+    await h.autoSync();
+    h.setStatus(6, 1);
+    await h.autoSync();
+    expect(h.git.filter((a) => a[0] === "merge-tree").length).toBe(4);
   });
 });
 

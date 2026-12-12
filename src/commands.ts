@@ -383,6 +383,20 @@ export function changedPathsArgs(from: string, to: string): string[] {
   return ["diff", "--name-only", "-z", "--no-renames", from, to];
 }
 
+/** HEAD's commit id, nothing else. */
+export function headArgs(): string[] {
+  return ["rev-parse", "--verify", "HEAD"];
+}
+
+/**
+ * Whether merges here must check the incoming commits' signatures. A real
+ * `git merge` would; the automatic merge cannot (`merge-tree` checks
+ * nothing), so with this on it stands aside. Exit 1 means "not set".
+ */
+export function verifySignaturesArgs(): string[] {
+  return ["config", "--type=bool", "--get", "merge.verifySignatures"];
+}
+
 /**
  * Whether this repository signs its commits. `commit-tree` is plumbing and
  * does NOT read `commit.gpgSign` the way `git commit` does, so the caller

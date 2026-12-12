@@ -1345,28 +1345,43 @@ opened a terminal.
 It merges only what git can merge without a conflict, and it never
 touches anything uncommitted:
 
+0. **`merge.verifySignatures` on → it stands aside** (`Auto-pull: merge
+   stopped`). A real merge would check the incoming commits' signatures;
+   `merge-tree` checks nothing.
 1. **`merge-tree --write-tree`** (`mergeTreeArgs()`) merges HEAD and the
    upstream **in memory**: it writes a tree to the object store and
-   touches no file, index entry or ref. A conflict ends it here, the
-   conflicted paths named in an `Auto-pull paused` Notice. Nothing has
-   changed, and resolving it is the user's.
+   touches no file, index entry or ref. **A conflict is its exit code,
+   1**, not the list of conflicted paths: some conflicts — a directory
+   renamed (split) on one side and added to on the other — list no path
+   at all, and a list-only reading would commit and push them. Exit 1
+   ends it here; the paths, if git names any, go in an `Auto-pull paused`
+   Notice. Nothing has changed, and resolving it is the user's.
 2. **The paths the merge would change** (`changedPathsArgs()`, HEAD to the
    merged tree) are checked against everything status reports as
-   uncommitted — staged, unstaged, untracked (an untracked directory
-   covers its contents), conflicted, both sides of a rename
-   (`uncommittedPaths()`, `pathsInTheWay()`). Any overlap ends it here
-   too, with an `Auto-pull waiting` Notice naming them. Checking now,
-   rather than leaving it to step 4, keeps a merge that will be refused
-   from writing and signing a commit on every fetch.
+   uncommitted — staged, unstaged, untracked, conflicted, both sides of a
+   rename (`uncommittedPaths()`, `pathsInTheWay()`), compared without
+   regard to case and counting a file against a directory of the same
+   name either way round. Any overlap ends it here, with an `Auto-pull
+   waiting` Notice naming them. This is a pre-check, not the guard (that
+   is step 5); it keeps a merge that will be refused from writing and
+   signing a commit first.
 3. **`commit-tree`** (`commitTreeArgs()`) writes the merge commit, with
    HEAD and the upstream as parents and the message `Merge
    remote-tracking branch '<upstream>'`, plus a line saying Better Git
    merged it automatically. `commit-tree` is plumbing and does **not**
    read `commit.gpgSign` as `git commit` does, so the setting is read
-   (`signCommitsArgs()`) and `-S` passed when it is true. Commit hooks
+   (`signCommitsArgs()`, `--type=bool`, includes followed) and `-S` passed
+   when it is true. A value git cannot read stops the merge, as it would
+   stop `git commit`, rather than produce an unsigned commit. Commit hooks
    (`pre-commit`, `commit-msg`) do not run for it; `post-merge` does,
-   from step 4.
-4. **The branch fast-forwards onto the merge commit** through
+   from step 5.
+4. **HEAD is read again** and must still be the commit the merge was
+   built on. The fast-forward only needs the merge commit to descend from
+   HEAD, so if a tool moved HEAD **back** meanwhile (`git reset HEAD~1`)
+   it would still succeed — and quietly restore, and then push, the
+   commit that tool had just dropped. Step 3 can wait minutes on a
+   signing prompt, which is why HEAD is not trusted from step 1.
+5. **The branch fast-forwards onto the merge commit** through
    `fastForwardArgs(headRef, mergeCommit)` — the same guarded command a
    pull runs, with every flag in the table above. That is the final
    guard: git refuses, changing nothing, if the update would overwrite
@@ -1377,10 +1392,19 @@ touches anything uncommitted:
    Afterwards HEAD must be the merge commit, or it is reported as a
    failure.
 
-If HEAD moves between steps 1 and 4 (a commit lands meanwhile), the merge
-commit no longer descends from HEAD, the fast-forward refuses, and the
-next fetch tries again. A refused attempt leaves at most an unreferenced
-commit object, which git collects in time.
+What remains is the instant between steps 4 and 5; a HEAD moved
+forward in it makes the fast-forward refuse. A refused attempt leaves at
+most an unreferenced commit object, which git collects in time.
+
+**A merge that did not go through is not repeated as is.** The view
+remembers HEAD, the upstream and the uncommitted paths it saw
+(`lastRefusedMerge`) and tries again only when one of them changes, or
+after `AUTO_PUSH_RETRY_MS`. Without that, a merge the pre-check cannot
+foresee being refused — an ignored file at an incoming path, a merge in
+progress, a held `index.lock` — would write and **sign** a new commit on
+every fetch, which with a signing key that asks for a touch is a prompt
+every five minutes. The bookkeeping clears once the branch is no longer
+diverged.
 
 After a successful merge the branch is only ahead, so with automatic
 push on the same cycle pushes it (`claimScheduledPush()`), rather than

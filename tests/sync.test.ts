@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdtempSync,
+  mkdirSync,
   readFileSync,
   writeFileSync
 } from "node:fs";
@@ -929,14 +930,21 @@ describe("the background clock's decision after a fetch (real git)", () => {
 });
 
 describe("pathsInTheWay", () => {
-  it("an exact path, and anything under an untracked directory", () => {
-    expect(
-      pathsInTheWay(["a.md", "notes/x.md", "b.md"], ["a.md", "notes/", "c.md"])
-    ).toEqual(["a.md", "notes/x.md"]);
+  it("an exact path", () => {
+    expect(pathsInTheWay(["a.md", "b.md"], ["a.md", "c.md"])).toEqual(["a.md"]);
+  });
+
+  it("the same path in another case: one file on macOS", () => {
+    expect(pathsInTheWay(["notes.md"], ["Notes.md"])).toEqual(["notes.md"]);
+  });
+
+  it("a file where the other side has a directory, either way round", () => {
+    expect(pathsInTheWay(["x/y.md"], ["x"])).toEqual(["x/y.md"]);
+    expect(pathsInTheWay(["x"], ["x/y.md"])).toEqual(["x"]);
   });
 
   it("nothing in common: nothing in the way", () => {
-    expect(pathsInTheWay(["a.md"], ["b.md", "a.md.bak", "a/"])).toEqual([]);
+    expect(pathsInTheWay(["a.md"], ["b.md", "a.md.bak", "ab/c.md"])).toEqual([]);
   });
 });
 
@@ -1023,6 +1031,49 @@ describe("executeAutoMerge (real git) — a diverged branch, merged without touc
     expect(git(other, "rev-parse", "HEAD")).toBe(git(local, "rev-parse", "HEAD"));
   });
 
+  it("a conflict git names NO file for (a directory rename split): still a conflict, nothing committed", async () => {
+    const { local, other } = fixture();
+    mkdirSync(join(other, "dir"));
+    for (const f of ["a", "b", "c", "d"]) {
+      writeFileSync(join(other, "dir", `${f}.md`), `${f}\n`);
+    }
+    git(other, "add", "dir");
+    git(other, "commit", "-q", "-m", "dir");
+    git(other, "push", "-q");
+    git(local, "pull", "-q", "--ff-only");
+    // Local splits dir/ in two; the remote adds a file to it.
+    mkdirSync(join(local, "x"));
+    mkdirSync(join(local, "y"));
+    git(local, "mv", "dir/a.md", "x/a.md");
+    git(local, "mv", "dir/b.md", "x/b.md");
+    git(local, "mv", "dir/c.md", "y/c.md");
+    git(local, "mv", "dir/d.md", "y/d.md");
+    git(local, "commit", "-q", "-m", "split");
+    commit(other, "dir/new.md", "new\n", true);
+    git(local, "fetch", "-q");
+    const before = git(local, "rev-parse", "HEAD");
+
+    const outcome = await autoMerge(local);
+    expect(outcome.kind).toBe("conflict");
+    expect(git(local, "rev-parse", "HEAD")).toBe(before);
+  });
+
+  it("signs the merge commit for real when commit.gpgSign is on (throwaway SSH key)", async () => {
+    const { local } = diverged();
+    const key = join(local, "..", "signing-key");
+    try {
+      execFileSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", key]);
+    } catch {
+      return; // no ssh-keygen here: the fake-git test above still covers -S
+    }
+    git(local, "config", "gpg.format", "ssh");
+    git(local, "config", "user.signingkey", `${key}.pub`);
+    process.env.GIT_CONFIG_VALUE_0 = "true";
+
+    expect(await autoMerge(local)).toEqual({ kind: "merged" });
+    expect(git(local, "cat-file", "-p", "HEAD")).toContain("gpgsig");
+  });
+
   it("a conflict: names the files and changes nothing", async () => {
     const { local, other } = fixture();
     commit(other, "b.md", "theirs\n", true);
@@ -1045,9 +1096,14 @@ describe("executeAutoMerge (real git) — a diverged branch, merged without touc
     expect(await autoMerge(local)).toEqual({ kind: "in_the_way", paths: ["b.md"] });
     expect(git(local, "rev-parse", "HEAD")).toBe(before);
     expect(readFileSync(join(local, "b.md"), "utf8")).toBe("my edit\n");
-    // merge-tree wrote a tree, but no commit was made for it.
-    expect(git(local, "log", "--all", "--oneline").split("\n")).toHaveLength(3);
+    // merge-tree wrote a tree, but no commit was made for it: no
+    // unreachable COMMIT object exists.
     expect(objects).toBeTruthy();
+    const unreachable = execFileSync("git", ["fsck", "--unreachable", "--no-reflogs"], {
+      cwd: local,
+      stdio: ["ignore", "pipe", "ignore"]
+    }).toString();
+    expect(unreachable).not.toMatch(/unreachable commit/);
   });
 
   it("an untracked file where the merge would add one: waits", async () => {
@@ -1081,12 +1137,20 @@ describe("executeAutoMerge — signing and a HEAD that moved (fake git)", () => 
   const TREE = "1".repeat(40);
   const MERGE = "2".repeat(40);
 
-  function fakeGit(overrides: { sign?: string; ff?: GitResultLike }) {
+  function fakeGit(overrides: {
+    sign?: GitResultLike;
+    verify?: string;
+    ff?: GitResultLike;
+    headNow?: string;
+  }) {
     const calls: string[][] = [];
     const run = async (args: string[]): Promise<GitResultLike> => {
       calls.push(args);
       switch (args[0]) {
         case "rev-parse":
+          if (args.includes("--verify")) {
+            return { ok: true, stdout: `${overrides.headNow ?? "head"}\n` };
+          }
           return { ok: true, stdout: calls.some((c) => c.includes("--ff-only")) ? `${MERGE}\nupp` : "head\nupp" };
         case "symbolic-ref":
           return { ok: true, stdout: "refs/heads/main" };
@@ -1095,7 +1159,10 @@ describe("executeAutoMerge — signing and a HEAD that moved (fake git)", () => 
         case "diff":
           return { ok: true, stdout: "b.md\0" };
         case "config":
-          return { ok: true, stdout: overrides.sign ?? "" };
+          if (args.includes("merge.verifySignatures")) {
+            return { ok: true, stdout: overrides.verify ?? "" };
+          }
+          return overrides.sign ?? { ok: true, stdout: "" };
         case "commit-tree":
           return { ok: true, stdout: `${MERGE}\n` };
         default:
@@ -1107,7 +1174,7 @@ describe("executeAutoMerge — signing and a HEAD that moved (fake git)", () => 
   }
 
   it("signs the merge commit when commit.gpgSign is true", async () => {
-    const { calls, run } = fakeGit({ sign: "true\n" });
+    const { calls, run } = fakeGit({ sign: { ok: true, stdout: "true\n" } });
     expect(await executeAutoMerge(run as never, run as never, "origin/main", [])).toEqual({ kind: "merged" });
     const ct = calls.find((c) => c[0] === "commit-tree");
     expect(ct).toContain("-S");
@@ -1115,7 +1182,7 @@ describe("executeAutoMerge — signing and a HEAD that moved (fake git)", () => 
   });
 
   it("does not sign when it is not set", async () => {
-    const { calls, run } = fakeGit({ sign: "" });
+    const { calls, run } = fakeGit({});
     await executeAutoMerge(run as never, run as never, "origin/main", []);
     expect(calls.find((c) => c[0] === "commit-tree")).not.toContain("-S");
   });
@@ -1128,7 +1195,32 @@ describe("executeAutoMerge — signing and a HEAD that moved (fake git)", () => 
     );
   });
 
-  it("a HEAD that moved meanwhile: the fast-forward refuses, and that is the answer", async () => {
+  it("a signing setting git cannot read: stops, writes no commit", async () => {
+    const { calls, run } = fakeGit({
+      sign: { ok: false, kind: "failed", message: "bad boolean config value", exitCode: 128 }
+    });
+    expect((await executeAutoMerge(run as never, run as never, "origin/main", [])).kind).toBe("failed");
+    expect(calls.some((c) => c[0] === "commit-tree")).toBe(false);
+  });
+
+  it("merge.verifySignatures on: stands aside before merging anything", async () => {
+    const { calls, run } = fakeGit({ verify: "true\n" });
+    const outcome = await executeAutoMerge(run as never, run as never, "origin/main", []);
+    expect(outcome.kind).toBe("failed");
+    expect(calls.some((c) => c[0] === "merge-tree" || c[0] === "commit-tree")).toBe(false);
+  });
+
+  it("HEAD moved BACK while the merge commit was written: stops before the fast-forward", async () => {
+    // A tool ran `git reset HEAD~1` meanwhile. The merge commit still
+    // descends from the new HEAD, so the fast-forward would succeed and
+    // bring the dropped commit back.
+    const { calls, run } = fakeGit({ headNow: "older" });
+    const outcome = await executeAutoMerge(run as never, run as never, "origin/main", []);
+    expect(outcome.kind).toBe("failed");
+    expect(calls.some((c) => c.includes("--ff-only"))).toBe(false);
+  });
+
+  it("a HEAD that moved forward meanwhile: the fast-forward refuses, and that is the answer", async () => {
     const { run } = fakeGit({
       ff: { ok: false, kind: "failed", message: "Not possible to fast-forward, aborting.", exitCode: 128 }
     });

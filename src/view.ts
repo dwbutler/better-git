@@ -386,6 +386,15 @@ export class GitView extends ItemView {
    */
   private lastScheduledPush: { key: string; at: number } | null = null;
   /**
+   * The last automatic merge that did not go through: HEAD, upstream and
+   * the uncommitted paths it saw, and when. The same attempt is not
+   * repeated until one of those changes (or the retry interval passes),
+   * so a merge the final fast-forward refuses for something the pre-check
+   * cannot see — an ignored file, a merge in progress, a lock — does not
+   * write and SIGN a new commit on every fetch.
+   */
+  private lastRefusedMerge: { key: string; at: number } | null = null;
+  /**
    * The upstream the "auto-sync paused" Notice was last raised for, null
    * while the branch is not diverged. One Notice per diverged spell, not
    * one per fetch or per new commit.
@@ -614,6 +623,7 @@ export class GitView extends ItemView {
     this.lastAutoPullFailure = null;
     this.lastAutoPushFailure = null;
     this.lastScheduledPush = null;
+    this.lastRefusedMerge = null;
     this.divergedNoticeFor = null;
     this.folderOverrides = new Map();
 
@@ -3599,11 +3609,14 @@ export class GitView extends ItemView {
     } else {
       this.divergedNoticeFor = null;
     }
-    if (action !== "push") {
+    if (action !== "push" && action !== "merge") {
       // Nothing to push: a push failure, if it comes back later, is news.
+      // (A merge is followed by a push, whose failure is still the same
+      // news while merges keep coming.)
       this.lastAutoPushFailure = null;
       this.lastScheduledPush = null;
     }
+    if (action !== "merge") this.lastRefusedMerge = null;
     if (action !== "pull" && action !== "merge") {
       // Whatever was refused before is no longer what is happening, so
       // the same refusal, if it comes back, is news again.
@@ -3611,18 +3624,26 @@ export class GitView extends ItemView {
     }
     if (action === "push") return this.claimScheduledPush(runner);
     if (action === "merge" && upstream !== null) {
+      const local = uncommittedPaths(parsed.status);
+      const tips = await runner.run(headAndUpstreamArgs());
+      if (!tips.ok) return false;
+      const key = `${tips.stdout.trim()}\n${[...local].sort().join("\0")}`;
+      const now = Date.now();
+      if (!scheduledPushDue(this.lastRefusedMerge, key, now)) return false;
       const outcome = await executeAutoMerge(
         (args, codes) => runner.run(args, codes),
         (args) => runner.run(args, [0], SLOW_TIMEOUT_MS),
         upstream,
-        uncommittedPaths(parsed.status)
+        local
       );
       const text = autoMergeNotice(outcome, upstream);
       if (outcome.kind !== "merged") {
+        this.lastRefusedMerge = { key, at: now };
         if (text !== this.lastAutoPullFailure) new Notice(text);
         this.lastAutoPullFailure = text;
         return false;
       }
+      this.lastRefusedMerge = null;
       this.lastAutoPullFailure = null;
       new Notice(text);
       // Now only ahead: push in this same cycle rather than five minutes

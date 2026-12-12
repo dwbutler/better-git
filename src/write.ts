@@ -1,6 +1,8 @@
 import {
   changedPathsArgs,
   commitTreeArgs,
+  headArgs,
+  verifySignaturesArgs,
   fastForwardArgs,
   fetchArgs,
   mergeTreeArgs,
@@ -301,15 +303,24 @@ export function autoSyncDivergedNotice(
 /**
  * The incoming paths that collide with work not yet committed. `local` is
  * every path status reports (staged, unstaged, untracked, conflicted,
- * both sides of a rename); git collapses an untracked directory to
- * `dir/`, which covers every path under it.
+ * both sides of a rename). Compared without regard to case — macOS's
+ * file system would make `Notes.md` and `notes.md` one file — and a file
+ * where the other side has a directory (`x` against `x/y.md`, either way
+ * round) collides too. A false positive only means the merge waits.
+ *
+ * This is a pre-check, not the guard: it keeps a merge that the final
+ * fast-forward would refuse from writing (and signing) a commit first.
+ * Ignored files are not in `local`; the fast-forward's
+ * `--no-overwrite-ignore` refuses those.
  */
 export function pathsInTheWay(incoming: string[], local: string[]): string[] {
-  const exact = new Set(local);
-  const dirs = local.filter((p) => p.endsWith("/"));
-  return incoming.filter(
-    (p) => exact.has(p) || dirs.some((d) => p.startsWith(d))
-  );
+  const mine = local.map((p) => p.toLowerCase().replace(/\/$/, ""));
+  return incoming.filter((path) => {
+    const p = path.toLowerCase();
+    return mine.some(
+      (m) => m === p || p.startsWith(`${m}/`) || m.startsWith(`${p}/`)
+    );
+  });
 }
 
 /** Every path status reports as not committed, for `pathsInTheWay`. */
@@ -331,6 +342,7 @@ export function uncommittedPaths(
 
 export type AutoMergeOutcome =
   | { kind: "merged" }
+  /** `paths` may be empty: some conflicts (a directory rename split) name no file. */
   | { kind: "conflict"; paths: string[] }
   | { kind: "in_the_way"; paths: string[] }
   | { kind: "timeout"; during: "commit" | "update" }
@@ -342,18 +354,28 @@ export type AutoMergeOutcome =
  * pull's answer to "both sides moved"; a clicked Pull still only
  * fast-forwards.
  *
+ * 0. With `merge.verifySignatures` on it stands aside: a real merge would
+ *    check the incoming commits' signatures, and `merge-tree` cannot.
  * 1. `merge-tree --write-tree` merges HEAD and the upstream in memory. A
- *    conflict stops here, having changed nothing: the conflicted paths
- *    are the answer, and resolving them is the user's.
- * 2. `commit-tree` writes the merge commit — HEAD and the upstream as its
+ *    conflict stops here, having changed nothing. It is read from the EXIT
+ *    CODE, 1, not from the list of conflicted paths: some conflicts (a
+ *    directory rename split) list no path at all, and reading the list
+ *    alone would commit and push them.
+ * 2. The paths the merge would change are checked against `local`
+ *    (`uncommittedPaths`, `pathsInTheWay`): an uncommitted edit, staged
+ *    change or untracked file in the way stops it, naming them, before
+ *    any commit is written.
+ * 3. `commit-tree` writes the merge commit — HEAD and the upstream as its
  *    parents — signed when `commit.gpgSign` says so (plumbing does not
- *    read that setting by itself). No ref moves.
- *    Then, still before any commit is written, the paths the merge would
- *    change are checked against `local` (`uncommittedPaths`): an
- *    uncommitted edit, staged change or untracked file in the way stops
- *    it, naming them. Without this the next two steps would write — and
- *    sign — a commit only for step 3 to refuse it, on every fetch.
- * 3. The branch FAST-FORWARDS onto that commit through `fastForwardArgs`,
+ *    read that setting by itself; a value git cannot read stops it, as it
+ *    would stop `git commit`). No ref moves.
+ * 4. HEAD is read again and must still be the commit the merge was built
+ *    on. The fast-forward below only needs the merge commit to descend
+ *    from HEAD, so if a tool had meanwhile moved HEAD BACK (`git reset
+ *    HEAD~1`), it would still succeed — and quietly restore the commit
+ *    that tool had just dropped. Step 3 can wait minutes on a signing
+ *    prompt, which is why this is read here and not trusted from step 1.
+ * 5. The branch FAST-FORWARDS onto that commit through `fastForwardArgs`,
  *    the same guarded command a pull runs. That step is what keeps local
  *    work safe: git refuses, changing nothing, if the merge would
  *    overwrite an uncommitted edit, a staged change or an untracked file,
@@ -361,14 +383,14 @@ export type AutoMergeOutcome =
  *    was. A plain `git merge` would refuse outright while anything at all
  *    is staged, which in a vault that tools write to is most of the time.
  *
- * If HEAD moves between 1 and 3 (a commit lands meanwhile), the merge
- * commit no longer descends from it, the fast-forward refuses, and the
- * next fetch tries again. A refused attempt leaves only an unreferenced
- * commit object, which git collects in time.
+ * What is left is the instant between steps 4 and 5. A refused attempt
+ * leaves only an unreferenced commit object, which git collects in time;
+ * the caller keeps a refused attempt from being repeated (and re-signed)
+ * on every fetch.
  *
  * Commit hooks (`pre-commit`, `commit-msg`) do not run for the merge
  * commit: `commit-tree` is below them, as a `git merge` without
- * conflicts is below `pre-commit` too. `post-merge` runs, from step 3.
+ * conflicts is below `pre-commit` too. `post-merge` runs, from step 5.
  */
 export async function executeAutoMerge(
   run: RunGitCodes,
@@ -388,11 +410,31 @@ export async function executeAutoMerge(
     return { kind: "failed", message: "HEAD is not on a branch." };
   }
 
-  const merged = await run(mergeTreeArgs(head, up), [0, 1]);
-  if (!merged.ok) return { kind: "failed", message: merged.message };
-  const [tree, ...rest] = merged.stdout.split("\0");
-  const conflicted = [...new Set(rest.filter((p) => p.length > 0))];
-  if (conflicted.length > 0) return { kind: "conflict", paths: conflicted };
+  const verify = await run(verifySignaturesArgs(), [0, 1]);
+  if (!verify.ok) return { kind: "failed", message: verify.message };
+  if (verify.stdout.trim() === "true") {
+    return {
+      kind: "failed",
+      message:
+        "merge.verifySignatures is on, and an automatic merge cannot check signatures. Merge in a terminal."
+    };
+  }
+
+  const merged = await run(mergeTreeArgs(head, up));
+  if (!merged.ok) {
+    if (merged.exitCode !== 1) {
+      return { kind: "failed", message: merged.message };
+    }
+    // Exit 1 is a conflict, whatever is listed. Ask again, accepting the
+    // exit code, only to name the files.
+    const named = await run(mergeTreeArgs(head, up), [0, 1]);
+    const listed = named.ok ? named.stdout.split("\0").slice(1) : [];
+    return {
+      kind: "conflict",
+      paths: [...new Set(listed.filter((p) => p.length > 0))]
+    };
+  }
+  const tree = merged.stdout.split("\0")[0];
   if (!/^[0-9a-f]{40,64}$/.test(tree)) {
     return { kind: "failed", message: "git merge-tree gave no tree." };
   }
@@ -405,7 +447,11 @@ export async function executeAutoMerge(
   if (inTheWay.length > 0) return { kind: "in_the_way", paths: inTheWay };
 
   const signing = await run(signCommitsArgs(), [0, 1]);
-  const sign = signing.ok && signing.stdout.trim() === "true";
+  // Exit 1 is "not set". Anything else — a value git cannot read as a
+  // boolean — would make `git commit` fail; signing nothing instead would
+  // push the one unsigned commit the user's own setup could not make.
+  if (!signing.ok) return { kind: "failed", message: signing.message };
+  const sign = signing.stdout.trim() === "true";
   const message =
     `Merge remote-tracking branch '${upstream}'\n\n` +
     "Merged automatically by Better Git: both sides had moved, and the merge had no conflicts.";
@@ -417,6 +463,13 @@ export async function executeAutoMerge(
   }
   const mergeCommit = commit.stdout.trim();
 
+  const now = await run(headArgs());
+  if (!now.ok || now.stdout.trim() !== head) {
+    return {
+      kind: "failed",
+      message: "the branch moved while the merge was being written. It will try again after the next fetch."
+    };
+  }
   const ff = await runSlow(fastForwardArgs(headRef, mergeCommit));
   if (!ff.ok) {
     return ff.kind === "timeout"
@@ -449,9 +502,11 @@ export function autoMergeNotice(
       return `Merged ${upstream} automatically`;
     case "conflict":
       return (
-        `Auto-pull paused: merging ${upstream} would conflict in ` +
-        `${listPaths(outcome.paths)}. Nothing was changed. Merge in a ` +
-        "terminal; syncing resumes on its own after that."
+        `Auto-pull paused: merging ${upstream} would conflict` +
+        (outcome.paths.length > 0
+          ? ` in ${listPaths(outcome.paths)}`
+          : " (git names no file: typically a directory renamed on one side and added to on the other)") +
+        ". Nothing was changed. Merge in a terminal; syncing resumes on its own after that."
       );
     case "in_the_way":
       return (
