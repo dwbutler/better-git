@@ -52,6 +52,7 @@ the plugin under Settings → Community plugins.
 
 - **Desktop only.** The plugin runs the `git` program, which mobile Obsidian
   cannot do.
+- **Obsidian 1.13 or later** (1.1.2 and earlier also ran on 1.12.7).
 - **`git` on your `PATH`**, and a vault inside a git repository. Without
   either, the pane says so.
 - Fetch, Pull and Push use the credentials your own `git` would use. The
@@ -60,8 +61,8 @@ the plugin under Settings → Community plugins.
 
 ## Settings
 
-Under Settings → Community plugins → Better Git. On Obsidian 1.13 or
-later the three switches also turn up in the settings search.
+Under Settings → Community plugins → Better Git. The three switches also
+turn up in Obsidian's settings search.
 
 - **Fetch in the background** (on by default). While the pane is open it
   runs `git fetch` when it opens, when the window regains focus, and every

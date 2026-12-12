@@ -11,10 +11,8 @@ import {
   Notice,
   Plugin,
   PluginSettingTab,
-  Setting,
   type SettingDefinitionItem,
-  WorkspaceLeaf,
-  requireApiVersion
+  WorkspaceLeaf
 } from "obsidian";
 import process from "node:process";
 import {
@@ -267,10 +265,7 @@ export default class BetterGitPlugin extends Plugin implements GitHost {
   }
 }
 
-/**
- * The settings tab's three rows, as text, shared by both ways of drawing
- * it below so the declarative and the imperative tab can never disagree.
- */
+/** The settings tab's three rows. */
 const SETTING_ROWS: ReadonlyArray<{
   key: keyof BetterGitSettings;
   name: string;
@@ -300,12 +295,11 @@ function isSettingKey(key: string): key is keyof BetterGitSettings {
 /**
  * Exported for tests only; not part of the public API contract.
  *
- * Two renderings of the same three toggles. Obsidian 1.13 and later draw
- * the tab from `getSettingDefinitions()`, which also puts the rows in
- * Obsidian's settings search, and never call `display()`. Older versions
- * (the manifest allows 1.12.7) know nothing of definitions and call
- * `display()`. Either way every change goes through
- * `updateSettings()`, which is what saves `data.json`.
+ * Declarative (Obsidian 1.13+, the manifest's minAppVersion): Obsidian
+ * draws the tab from `getSettingDefinitions()`, which also puts the rows
+ * in its settings search, and reads and writes values through the two
+ * hooks below. Every change goes through `updateSettings()`, which is
+ * what saves `data.json`.
  */
 export class BetterGitSettingTab extends PluginSettingTab {
   constructor(
@@ -339,34 +333,7 @@ export class BetterGitSettingTab extends PluginSettingTab {
   async setControlValue(key: string, value: unknown): Promise<void> {
     if (!isSettingKey(key) || typeof value !== "boolean") return;
     await this.host.updateSettings({ [key]: value });
-    // Auto-pull's row is disabled while background fetch is off. Only
-    // Obsidian 1.13+ calls this method, but refreshDomState() is 1.13 API
-    // and the manifest allows 1.12.7, so the directory's scanner requires
-    // the explicit version guard.
-    if (key === "backgroundFetch" && requireApiVersion("1.13.0")) {
-      this.refreshDomState();
-    }
-  }
-
-  /** Obsidian before 1.13 only; see the class comment. */
-  display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
-    const { settings } = this.host;
-    for (const row of SETTING_ROWS) {
-      new Setting(containerEl)
-        .setName(row.name)
-        .setDesc(row.desc)
-        .addToggle((toggle) =>
-          toggle
-            .setValue(settings[row.key])
-            .setDisabled(row.key === "autoPull" && !settings.backgroundFetch)
-            .onChange(async (value) => {
-              await this.host.updateSettings({ [row.key]: value });
-              // Auto-pull's row depends on background fetch.
-              if (row.key === "backgroundFetch") this.display();
-            })
-        );
-    }
+    // Auto-pull's row is disabled while background fetch is off.
+    if (key === "backgroundFetch") this.refreshDomState();
   }
 }

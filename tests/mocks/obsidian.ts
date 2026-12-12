@@ -1147,8 +1147,7 @@ export class Plugin {
   }
 }
 
-/** Settings-tab base. The declarative half (getSettingDefinitions and the
- *  control value hooks) is tested; display() only by the manual smoke pass. */
+/** Settings-tab base: what the declarative tab calls on its superclass. */
 export class PluginSettingTab {
   containerEl: FakeEl = new FakeEl("div");
   constructor(
@@ -1157,9 +1156,6 @@ export class PluginSettingTab {
   ) {}
   /** How many times a setter asked Obsidian to re-check `disabled`. */
   domStateRefreshes = 0;
-  display(): void {
-    // no-op in tests
-  }
   refreshDomState(): void {
     this.domStateRefreshes++;
   }
@@ -1170,16 +1166,6 @@ export class PluginSettingTab {
  *  of a modelled platform. */
 export const Platform = { isDesktopApp: true, isWin: false };
 
-/** The Obsidian version `requireApiVersion` answers for; tests may lower it. */
-export const apiVersion = { current: "1.16.0" };
-export function requireApiVersion(version: string): boolean {
-  const parts = (v: string) => v.split(".").map(Number);
-  const [have, want] = [parts(apiVersion.current), parts(version)];
-  for (let i = 0; i < 3; i++) {
-    if ((have[i] ?? 0) !== (want[i] ?? 0)) return (have[i] ?? 0) > (want[i] ?? 0);
-  }
-  return true;
-}
 /**
  * The real renderer parses `markdown` and appends the result into `el`. The
  * stub does the one part tests depend on: the text ends up in the element, so

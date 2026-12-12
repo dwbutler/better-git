@@ -1458,18 +1458,17 @@ resets the rail widths and the list's open/closed state to their defaults
 once. Everything else is read from git on
 each refresh.
 
-The settings tab is drawn two ways from one table of rows (`SETTING_ROWS`
-in `main.ts`). Obsidian 1.13 and later render it from
-`getSettingDefinitions()`, which also puts the three switches in
-Obsidian's settings search; its `getControlValue` / `setControlValue`
-read `settings` and write through `updateSettings()`, and auto-pull's row
-is disabled while background fetch is off; changing background fetch
-re-checks that with `refreshDomState()`, behind
-`requireApiVersion("1.13.0")` because the method is 1.13 API and the
-directory's scanner rejects an unguarded use below the manifest's
-`minAppVersion`. Older Obsidian versions (the
-manifest allows 1.12.7) call `display()` instead, which draws the same
-rows imperatively.
+The settings tab is declarative: Obsidian renders it from
+`getSettingDefinitions()` (a table of rows, `SETTING_ROWS` in `main.ts`),
+which also puts the three switches in Obsidian's settings search. Its
+`getControlValue` / `setControlValue` read `settings` and write through
+`updateSettings()`. Auto-pull's row is disabled while background fetch is
+off, and changing background fetch re-checks that with
+`refreshDomState()`. That API is why the manifest's `minAppVersion` is
+1.13.0: the directory's scanner rejects a 1.13 call under a lower
+`minAppVersion` even behind `requireApiVersion()`, which is what failed
+the review of 1.1.2. There is no `display()`. `versions.json` still
+records 1.1.2 and earlier as running on 1.12.7.
 
 ## Boundaries
 
