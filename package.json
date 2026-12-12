@@ -1,7 +1,7 @@
 {
   "name": "better-git",
-  "version": "1.0.0",
-  "description": "See your vault's git changes as they happen. Stage, diff by word, commit, push, and browse history from a dedicated pane.",
+  "version": "1.1.0",
+  "description": "See your vault's git changes as they happen. Stage, diff by word, commit, pull, push, and browse history from a dedicated pane.",
   "main": "main.js",
   "scripts": {
     "dev": "node esbuild.config.mjs",
