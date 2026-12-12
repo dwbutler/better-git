@@ -14,10 +14,12 @@
  *   events' job, and window focus backstops anything both miss).
  */
 
+import { watch } from "node:fs";
+
 export const REFRESH_DEBOUNCE_MS = 300;
 
 export class RefreshScheduler {
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  private timer: number | null = null;
   private running = false;
   private queued = false;
   private detached = false;
@@ -29,8 +31,8 @@ export class RefreshScheduler {
 
   trigger(): void {
     if (this.detached) return;
-    if (this.timer !== null) clearTimeout(this.timer);
-    this.timer = setTimeout(() => {
+    if (this.timer !== null) window.clearTimeout(this.timer);
+    this.timer = window.setTimeout(() => {
       this.timer = null;
       void this.fire();
     }, this.debounceMs);
@@ -45,7 +47,7 @@ export class RefreshScheduler {
   triggerNow(): void {
     if (this.detached) return;
     if (this.timer !== null) {
-      clearTimeout(this.timer);
+      window.clearTimeout(this.timer);
       this.timer = null;
     }
     void this.fire();
@@ -54,7 +56,7 @@ export class RefreshScheduler {
   detach(): void {
     this.detached = true;
     if (this.timer !== null) {
-      clearTimeout(this.timer);
+      window.clearTimeout(this.timer);
       this.timer = null;
     }
     this.queued = false;
@@ -117,8 +119,7 @@ export function watchGitDir(
   onChange: () => void
 ): () => void {
   try {
-    const fs = require("node:fs") as typeof import("node:fs");
-    const watcher = fs.watch(gitDir, () => onChange());
+    const watcher = watch(gitDir, () => onChange());
     watcher.on("error", () => {
       /* degrade to the other refresh channels */
     });

@@ -162,10 +162,13 @@ that trade. Do not "fix" this by pinning the mechanism at confirm time.
 
 ### Electron access
 
-Both fallbacks reach Electron through a lazy, guarded `require`, with
-`electron` an esbuild external (the host supplies it; it is not a package
-dependency). `view.ts` declares the two-method shape it uses locally
-rather than depending on `@types/electron`.
+Both fallbacks reach Electron through an ordinary `import { shell } from
+"electron"`, with `electron` an esbuild external (the host supplies it; it
+is not a package dependency). `src/electron.d.ts` declares the two-method
+shape the pane uses rather than depending on `@types/electron`, and the
+tests alias `electron` to a stub (`tests/mocks/electron.ts`). Node's own
+modules (`node:fs`, `node:path`, `node:child_process`, `node:process`) are
+imported the same way; there is no `require()` in `src/`.
 
 **The two methods fail differently, and this is the easy bug:**
 
@@ -175,9 +178,9 @@ rather than depending on `@types/electron`.
 - `shell.trashItem()` **rejects**.
 
 Each call site handles its own shape and surfaces a `Notice`; neither
-throws into the view. The `require` itself is guarded and degrades to a
-Notice, which is defence in depth rather than a mobile path — the plugin
-is desktop-only, so Electron is always present.
+throws into the view. A host with no `shell` also degrades to a Notice,
+which is defence in depth rather than a mobile path — the plugin is
+desktop-only, so Electron is always present.
 
 ## The folder tree's `/` row and the zone sweep
 
@@ -631,7 +634,7 @@ needed.
 | `lstat` finds an **ancestor** that is a file or a symlink | `occupied`, naming the ancestor | **refused** |
 | `lstat` returns `ENOTDIR` at the leaf | `occupied` — a parent is not a directory, which is the hazard itself | **refused** |
 | `lstat` returns anything else — `EACCES`, `EIO`, `ELOOP` | `unknown` | **refused** |
-| repo root unresolved, or `require` unavailable | `unknown` | **refused** |
+| repo root unresolved | `unknown` | **refused** |
 | the git probe exits non-zero | `unknown` | **refused** |
 
 A permissions error is the case this rule exists for: *"we could not
@@ -1445,9 +1448,24 @@ part of the public API contract above). The file is written the first
 time a switch is changed, so an install that never opens the settings tab
 has none, and `parseSettings()` honours only real booleans under the
 three known keys. The two rail widths and whether the commit list is open
-are kept in `localStorage`, keyed by vault name (desktop `localStorage`
-is shared by every vault). Everything else is read from git on each
-refresh.
+are kept in Obsidian's local storage for the vault
+(`App#saveLocalStorage` / `loadLocalStorage`, which scope each key to the
+vault, so the keys `dgit-sidebar-width`, `dgit-detail-width` and
+`dgit-list-open` carry no vault name). Versions before 1.1.1 kept them in
+plain `localStorage` under vault-suffixed keys; those are not migrated
+(reading them would mean touching `localStorage` again), so updating
+resets the rail widths and the list's open/closed state to their defaults
+once. Everything else is read from git on
+each refresh.
+
+The settings tab is drawn two ways from one table of rows (`SETTING_ROWS`
+in `main.ts`). Obsidian 1.13 and later render it from
+`getSettingDefinitions()`, which also puts the three switches in
+Obsidian's settings search; its `getControlValue` / `setControlValue`
+read `settings` and write through `updateSettings()`, and auto-pull's row
+is disabled while background fetch is off. Older Obsidian versions (the
+manifest allows 1.12.7) call `display()` instead, which draws the same
+rows imperatively.
 
 ## Boundaries
 

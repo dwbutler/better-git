@@ -8,6 +8,10 @@ import {
   WorkspaceLeaf,
   setIcon
 } from "obsidian";
+import { type Shell as ElectronShell, shell as electronShellModule } from "electron";
+import * as fs from "node:fs";
+import * as nodePath from "node:path";
+import process from "node:process";
 import {
   commitArgs,
   fetchArgs,
@@ -142,21 +146,10 @@ import {
 
 export const GIT_VIEW_TYPE = "better-git";
 
-/**
- * The two Electron `shell` methods the pane uses on rows Obsidian does
- * not index (opening a file, and trashing one). Declared locally
- * rather than pulled from @types/electron: `electron` is an esbuild
- * external supplied by the host, not a package dependency, and this
- * subtree imports nothing outside itself.
- *
- * Note the asymmetry, which is the easy bug here — `openPath` RESOLVES
- * with a non-empty error string on failure (empty string is success),
- * while `trashItem` REJECTS. Both call sites handle their own shape.
- */
-interface ElectronShell {
-  openPath(path: string): Promise<string>;
-  trashItem(path: string): Promise<void>;
-}
+/** The pane's layout keys in Obsidian's per-vault local storage. */
+const LIST_WIDTH_KEY = "dgit-sidebar-width";
+const DETAIL_WIDTH_KEY = "dgit-detail-width";
+const LIST_OPEN_KEY = "dgit-list-open";
 
 const KIND_BADGES: Record<FileChange["kind"], string> = {
   modified: "M",
@@ -523,14 +516,14 @@ export class GitView extends ItemView {
     );
 
     this.sidebarWidth = parseWidth(
-      this.readStored(this.widthStorageKey()),
+      this.readStored(LIST_WIDTH_KEY),
       SIDEBAR_WIDTH_BOUNDS
     );
     this.detailWidth = parseWidth(
-      this.readStored(this.detailWidthStorageKey()),
+      this.readStored(DETAIL_WIDTH_KEY),
       DETAIL_WIDTH_BOUNDS
     );
-    this.listOpen = parseListOpen(this.readStored(this.listOpenStorageKey()));
+    this.listOpen = parseListOpen(this.readStored(LIST_OPEN_KEY));
     this.applySidebarWidth();
     this.applyDetailWidth();
     this.applyListState();
@@ -542,7 +535,7 @@ export class GitView extends ItemView {
         this.applySidebarWidth();
       },
       persist: () =>
-        this.writeStored(this.widthStorageKey(), String(this.sidebarWidth))
+        this.writeStored(LIST_WIDTH_KEY, String(this.sidebarWidth))
     });
     this.setupSplitter(detailDivider, DETAIL_WIDTH_BOUNDS, {
       get: () => this.detailWidth,
@@ -552,7 +545,7 @@ export class GitView extends ItemView {
       },
       persist: () =>
         this.writeStored(
-          this.detailWidthStorageKey(),
+          DETAIL_WIDTH_KEY,
           String(this.detailWidth)
         )
     });
@@ -673,27 +666,16 @@ export class GitView extends ItemView {
     this.scheduler.triggerNow();
   }
 
-  private widthStorageKey(): string {
-    // Vault-scoped because desktop localStorage is APP-level, shared by
-    // every vault. The "sidebar" name predates the unified view and is
-    // KEPT: the commit-list rail inherits the old sidebar's persisted
-    // width, so renaming the key would reset every user's drag.
-    return `dgit-sidebar-width:${this.app.vault.getName()}`;
-  }
-
-  private detailWidthStorageKey(): string {
-    return `dgit-detail-width:${this.app.vault.getName()}`;
-  }
-
-  private listOpenStorageKey(): string {
-    return `dgit-list-open:${this.app.vault.getName()}`;
-  }
-
-  // localStorage can throw (disabled storage, quota); layout persistence
-  // is never worth an error surfacing to the user.
+  // Layout lives in Obsidian's local storage for this vault
+  // (`App#loadLocalStorage` / `saveLocalStorage`), which scopes every key
+  // to the vault itself, so the keys carry no vault name. Values are the
+  // strings `parseWidth` / `parseListOpen` read. Storage can throw
+  // (disabled, quota); layout persistence is never worth an error
+  // surfacing to the user.
   private readStored(key: string): string | null {
     try {
-      return localStorage.getItem(key);
+      const value: unknown = this.app.loadLocalStorage(key);
+      return typeof value === "string" ? value : null;
     } catch {
       return null;
     }
@@ -701,7 +683,7 @@ export class GitView extends ItemView {
 
   private writeStored(key: string, value: string): void {
     try {
-      localStorage.setItem(key, value);
+      this.app.saveLocalStorage(key, value);
     } catch {
       /* keep the in-memory value for this session */
     }
@@ -1123,7 +1105,7 @@ export class GitView extends ItemView {
       this.listOpen = !this.listOpen;
       this.applyListState();
       this.writeStored(
-        this.listOpenStorageKey(),
+        LIST_OPEN_KEY,
         this.listOpen ? "1" : "0"
       );
       btn.setAttr("aria-expanded", this.listOpen ? "true" : "false");
@@ -2429,7 +2411,6 @@ export class GitView extends ItemView {
   private absolutePathOf(path: string): string | null {
     const root = this.repoRoot;
     if (root === null) return null;
-    const nodePath = require("node:path") as typeof import("node:path");
     return nodePath.join(root, path);
   }
 
@@ -2484,9 +2465,8 @@ export class GitView extends ItemView {
    * directory, which is precisely the ancestor hazard. Every other errno
    * — EACCES on the parent, EIO, ELOOP — and every non-Error throw
    * becomes `"error"`, which `occupancyVerdict` turns into `"unknown"`
-   * and the caller refuses on. A null `repoRoot` or an unavailable
-   * `require` is an error too: "we could not look" must never be reported
-   * as "nothing is there".
+   * and the caller refuses on. A null `repoRoot` is an error too: "we
+   * could not look" must never be reported as "nothing is there".
    *
    * The on-disk SPELLING comes from the parent directory listing, and
    * only when it differs from what we asked for. That is the case-only
@@ -2501,15 +2481,12 @@ export class GitView extends ItemView {
     const root = this.repoRoot;
     if (root === null) return { kind: "error" };
     try {
-      if (typeof require !== "function") return { kind: "error" };
-      const fs = require("node:fs") as typeof import("node:fs");
-      const nodePath = require("node:path") as typeof import("node:path");
       const touched = restoreTouchedPaths(change.path);
       if (touched.length === 0) return { kind: "error" };
       for (const rel of touched) {
         const isLeaf = rel === change.path;
         const absolute = nodePath.join(root, rel);
-        let stat: import("node:fs").Stats;
+        let stat: fs.Stats;
         try {
           stat = fs.lstatSync(absolute);
         } catch (err) {
@@ -2532,7 +2509,7 @@ export class GitView extends ItemView {
         if (!isLeaf && stat.isDirectory()) continue;
         return {
           kind: "present",
-          onDisk: this.onDiskSpelling(fs, nodePath, root, rel),
+          onDisk: this.onDiskSpelling(root, rel),
           role: isLeaf ? "leaf" : "ancestor"
         };
       }
@@ -2545,7 +2522,7 @@ export class GitView extends ItemView {
   /**
    * Is there an ordinary DIRECTORY (not a symlink to one) at this
    * repo-relative path right now? `lstat`, so a symlink reads false.
-   * Every failure — no repo root, no `node:fs`, ENOENT, EACCES — reads
+   * Every failure — no repo root, ENOENT, EACCES — reads
    * false, which keeps the path in the probe (`probePathspecs`): only a
    * positive answer may drop it.
    */
@@ -2553,9 +2530,6 @@ export class GitView extends ItemView {
     const root = this.repoRoot;
     if (root === null) return false;
     try {
-      if (typeof require !== "function") return false;
-      const fs = require("node:fs") as typeof import("node:fs");
-      const nodePath = require("node:path") as typeof import("node:path");
       return fs.lstatSync(nodePath.join(root, rel)).isDirectory();
     } catch {
       return false;
@@ -2576,9 +2550,6 @@ export class GitView extends ItemView {
     const root = this.repoRoot;
     if (root === null) return false;
     try {
-      if (typeof require !== "function") return false;
-      const fs = require("node:fs") as typeof import("node:fs");
-      const nodePath = require("node:path") as typeof import("node:path");
       const touched = restoreTouchedPaths(rel);
       if (touched.length === 0) return false;
       for (const p of touched) {
@@ -2597,12 +2568,7 @@ export class GitView extends ItemView {
    * `menu.ts`, which is pure and table-tested; this does the
    * `readdir` and hands it over.
    */
-  private onDiskSpelling(
-    fs: typeof import("node:fs"),
-    nodePath: typeof import("node:path"),
-    root: string,
-    rel: string
-  ): string {
+  private onDiskSpelling(root: string, rel: string): string {
     try {
       const absolute = nodePath.join(root, rel);
       const entries = fs.readdirSync(nodePath.dirname(absolute));
@@ -2714,7 +2680,6 @@ export class GitView extends ItemView {
   private existsOnDisk(path: string): boolean {
     const absolute = this.absolutePathOf(path);
     if (absolute === null) return false;
-    const fs = require("node:fs") as typeof import("node:fs");
     return fs.existsSync(absolute);
   }
 
@@ -2754,22 +2719,13 @@ export class GitView extends ItemView {
   }
 
   /**
-   * Electron's `shell`, or null where the require fails. Lazy and
-   * guarded in the house style (as in watcher.ts): the plugin is
-   * `isDesktopOnly` so this should always succeed, but a throw out of a
-   * menu click would take the view down, and a Notice is a strictly
-   * better failure. `electron` is an esbuild external — the host
-   * supplies it at runtime and it is deliberately not a package
-   * dependency, hence the local shape above rather than @types/electron.
+   * Electron's `shell`, or null where the host has none (the shape is in
+   * `electron.d.ts`). The plugin is `isDesktopOnly`, so it should always
+   * be there; null makes the caller show a Notice rather than throw out
+   * of a menu click. A method of its own so tests can stand in for it.
    */
   private electronShell(): ElectronShell | null {
-    try {
-      if (typeof require !== "function") return null;
-      const { shell } = require("electron") as { shell?: ElectronShell };
-      return shell ?? null;
-    } catch {
-      return null;
-    }
+    return electronShellModule ?? null;
   }
 
   private runRowAction(item: RowMenuItem, change: FileChange): void {

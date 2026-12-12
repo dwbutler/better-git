@@ -2,11 +2,14 @@
  * The module that executes git. Spawns the system `git` binary via
  * execFile (argv array, never a shell, so no quoting/injection surface;
  * paths additionally ride behind `--`, built in commands.ts). Desktop-only
- * by manifest; Node is reached through lazy `require` per the repo idiom
- * (watcher.ts and view.ts also touch Node, but only for fs.watch, path
- * joins, and the platform check — git runs nowhere but here).
+ * by manifest, so Node's modules are imported directly (esbuild leaves
+ * them external; the host supplies them). watcher.ts and view.ts also
+ * touch Node, but only for fs.watch, filesystem checks, path joins and
+ * the platform check — git runs nowhere but here.
  */
 
+import { execFile } from "node:child_process";
+import process from "node:process";
 import { EMPTY_VALUE_ENV } from "./commands";
 
 export type GitErrorKind =
@@ -123,10 +126,8 @@ export class GitRunner {
     okExitCodes: number[] = [0],
     timeoutMs: number = TIMEOUT_MS
   ): Promise<GitResult> {
-    const cp = require("node:child_process") as
-      typeof import("node:child_process");
     return new Promise((resolve) => {
-      cp.execFile(
+      execFile(
         "git",
         args,
         {

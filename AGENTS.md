@@ -103,8 +103,9 @@ directions.
 - **Git is the source of truth.** The plugin's only settings are the three
   remote switches (background fetch, auto-pull, auto-push) in `data.json`;
   the repository itself is never a setting. Pane layout (rail widths, list
-  open/closed) lives in `localStorage`, keyed by vault name. Every refresh re-reads
-  git; nothing is updated optimistically.
+  open/closed) lives in Obsidian's per-vault local storage
+  (`App#saveLocalStorage`). Every refresh re-reads git; nothing is updated
+  optimistically.
 - **The two destructive row actions confirm first** — Reset changes and
   Remove file — in a modal with Cancel focused. Nothing unlinks a file:
   removal goes to Obsidian's trash (`FileManager.trashFile`) for a file the

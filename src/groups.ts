@@ -666,9 +666,11 @@ export interface WidthBounds {
 }
 
 /**
- * The commit-list rail — the direct descendant of the old sidebar, so it
- * keeps the `dgit-sidebar-width:<vault>` key AND these exact values:
- * changing either would reset every user's dragged width.
+ * The commit-list rail — the direct descendant of the old sidebar, whose
+ * `dgit-sidebar-width` key name it still uses. Changing this range would
+ * clamp or reset users' dragged widths. (1.1.1 moved the layout keys to
+ * Obsidian's per-vault storage, which reset them once; see
+ * docs/architecture.md, *What the plugin stores*.)
  */
 export const SIDEBAR_WIDTH_BOUNDS: WidthBounds = {
   min: 180,

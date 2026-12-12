@@ -12,8 +12,10 @@ import {
   Plugin,
   PluginSettingTab,
   Setting,
+  type SettingDefinitionItem,
   WorkspaceLeaf
 } from "obsidian";
+import process from "node:process";
 import {
   numstatHeadArgs,
   repoInfoArgs,
@@ -264,7 +266,47 @@ export default class BetterGitPlugin extends Plugin implements GitHost {
   }
 }
 
-class BetterGitSettingTab extends PluginSettingTab {
+/**
+ * The settings tab's three rows, as text, shared by both ways of drawing
+ * it below so the declarative and the imperative tab can never disagree.
+ */
+const SETTING_ROWS: ReadonlyArray<{
+  key: keyof BetterGitSettings;
+  name: string;
+  desc: string;
+}> = [
+  {
+    key: "backgroundFetch",
+    name: "Fetch in the background",
+    desc: "While the Git pane is open, run git fetch when it opens, when the window regains focus, and every five minutes, so the count of commits to pull stays current. Fetching changes none of your files. With automatic pull or push on, this keeps running while Obsidian is in the background, so credentials that ask for a touch or a sign-in will ask then too."
+  },
+  {
+    key: "autoPull",
+    name: "Pull automatically",
+    desc: "After a background fetch, fast-forward this branch when it is only behind its upstream, and merge the upstream in when both have new commits — only when git finds no conflict and none of the incoming changes touch a file with uncommitted changes. Your uncommitted work is never touched, and it never rebases. When it cannot pull, a Notice says so once. Needs background fetch."
+  },
+  {
+    key: "autoPush",
+    name: "Push automatically",
+    desc: "After each background fetch, push this branch when it has commits its upstream lacks and is not behind it — commits made anywhere: in the Git pane, a terminal, or another tool. Also pushes right after each commit you make in the pane. Never force-pushes, and never pushes a branch the remote no longer has. The scheduled push needs background fetch."
+  }
+];
+
+function isSettingKey(key: string): key is keyof BetterGitSettings {
+  return SETTING_ROWS.some((row) => row.key === key);
+}
+
+/**
+ * Exported for tests only; not part of the public API contract.
+ *
+ * Two renderings of the same three toggles. Obsidian 1.13 and later draw
+ * the tab from `getSettingDefinitions()`, which also puts the rows in
+ * Obsidian's settings search, and never call `display()`. Older versions
+ * (the manifest allows 1.12.7) know nothing of definitions and call
+ * `display()`. Either way every change goes through
+ * `updateSettings()`, which is what saves `data.json`.
+ */
+export class BetterGitSettingTab extends PluginSettingTab {
   constructor(
     app: App,
     private host: BetterGitPlugin
@@ -272,45 +314,53 @@ class BetterGitSettingTab extends PluginSettingTab {
     super(app, host);
   }
 
+  getSettingDefinitions(): SettingDefinitionItem[] {
+    return SETTING_ROWS.map((row) => ({
+      name: row.name,
+      desc: row.desc,
+      control: {
+        type: "toggle" as const,
+        key: row.key,
+        defaultValue: DEFAULT_SETTINGS[row.key],
+        // Auto-pull acts only after a background fetch.
+        disabled:
+          row.key === "autoPull"
+            ? () => !this.host.settings.backgroundFetch
+            : undefined
+      }
+    }));
+  }
+
+  getControlValue(key: string): unknown {
+    return isSettingKey(key) ? this.host.settings[key] : undefined;
+  }
+
+  async setControlValue(key: string, value: unknown): Promise<void> {
+    if (!isSettingKey(key) || typeof value !== "boolean") return;
+    await this.host.updateSettings({ [key]: value });
+    // Auto-pull's row is disabled while background fetch is off.
+    if (key === "backgroundFetch") this.refreshDomState();
+  }
+
+  /** Obsidian before 1.13 only; see the class comment. */
   display(): void {
     const { containerEl } = this;
     containerEl.empty();
     const { settings } = this.host;
-
-    new Setting(containerEl)
-      .setName("Fetch in the background")
-      .setDesc(
-        "While the Git pane is open, run git fetch when it opens, when the window regains focus, and every five minutes, so the count of commits to pull stays current. Fetching changes none of your files. With automatic pull or push on, this keeps running while Obsidian is in the background, so credentials that ask for a touch or a sign-in will ask then too."
-      )
-      .addToggle((toggle) =>
-        toggle.setValue(settings.backgroundFetch).onChange(async (value) => {
-          await this.host.updateSettings({ backgroundFetch: value });
-          // Auto-pull's row depends on this one, and auto-push's schedule.
-          this.display();
-        })
-      );
-
-    new Setting(containerEl)
-      .setName("Pull automatically")
-      .setDesc(
-        "After a background fetch, fast-forward this branch when it is only behind its upstream, and merge the upstream in when both have new commits — only when git finds no conflict and none of the incoming changes touch a file with uncommitted changes. Your uncommitted work is never touched, and it never rebases. When it cannot pull, a Notice says so once. Needs background fetch."
-      )
-      .addToggle((toggle) =>
-        toggle
-          .setValue(settings.autoPull)
-          .setDisabled(!settings.backgroundFetch)
-          .onChange((value) => this.host.updateSettings({ autoPull: value }))
-      );
-
-    new Setting(containerEl)
-      .setName("Push automatically")
-      .setDesc(
-        "After each background fetch, push this branch when it has commits its upstream lacks and is not behind it — commits made anywhere: in the Git pane, a terminal, or another tool. Also pushes right after each commit you make in the pane. Never force-pushes, and never pushes a branch the remote no longer has. The scheduled push needs background fetch."
-      )
-      .addToggle((toggle) =>
-        toggle
-          .setValue(settings.autoPush)
-          .onChange((value) => this.host.updateSettings({ autoPush: value }))
-      );
+    for (const row of SETTING_ROWS) {
+      new Setting(containerEl)
+        .setName(row.name)
+        .setDesc(row.desc)
+        .addToggle((toggle) =>
+          toggle
+            .setValue(settings[row.key])
+            .setDisabled(row.key === "autoPull" && !settings.backgroundFetch)
+            .onChange(async (value) => {
+              await this.host.updateSettings({ [row.key]: value });
+              // Auto-pull's row depends on background fetch.
+              if (row.key === "backgroundFetch") this.display();
+            })
+        );
+    }
   }
 }

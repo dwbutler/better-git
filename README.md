@@ -60,7 +60,8 @@ the plugin under Settings → Community plugins.
 
 ## Settings
 
-Under Settings → Community plugins → Better Git:
+Under Settings → Community plugins → Better Git. On Obsidian 1.13 or
+later the three switches also turn up in the settings search.
 
 - **Fetch in the background** (on by default). While the pane is open it
   runs `git fetch` when it opens, when the window regains focus, and every

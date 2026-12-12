@@ -52,8 +52,8 @@ are private. The screenshots use an invented demo vault:
    a `<style>` hiding `.workspace-ribbon.mod-primary`, `.status-bar` and
    `body ::-webkit-scrollbar`. Narrow the history columns through the
    pane's own per-vault layout keys, then reopen the pane:
-   `localStorage["dgit-sidebar-width:<vault name>"] = "230"` and
-   `localStorage["dgit-detail-width:<vault name>"] = "210"`. Select rows by
+   `app.saveLocalStorage("dgit-sidebar-width", "230")` and
+   `app.saveLocalStorage("dgit-detail-width", "210")`. Select rows by
    clicking `.dgit-row` / `.dgit-hist-row` / `.dgit-uncommitted-row`, toggle
    the list with `[aria-label="Toggle commit list"]`, and prefill the commit
    box with `setPendingCommitMessage` (reopening the pane clears it).

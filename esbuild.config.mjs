@@ -1,7 +1,7 @@
 import esbuild from "esbuild";
 import process from "process";
 import { readFileSync, writeFileSync } from "fs";
-import builtins from "builtin-modules";
+import { builtinModules } from "node:module";
 
 const production = process.argv[2] === "production";
 
@@ -29,8 +29,8 @@ await esbuild.build({
     "electron",
     "bufferutil",
     "utf-8-validate",
-    ...builtins,
-    ...builtins.map((name) => `node:${name}`)
+    ...builtinModules,
+    ...builtinModules.map((name) => `node:${name}`)
   ],
   define: { __BETTER_GIT_BUILD__: JSON.stringify(buildStamp) },
   format: "cjs",

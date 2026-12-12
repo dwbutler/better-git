@@ -1147,15 +1147,21 @@ export class Plugin {
   }
 }
 
-/** Settings-tab base; display() is exercised only by the manual smoke pass. */
+/** Settings-tab base. The declarative half (getSettingDefinitions and the
+ *  control value hooks) is tested; display() only by the manual smoke pass. */
 export class PluginSettingTab {
   containerEl: FakeEl = new FakeEl("div");
   constructor(
     public app: unknown,
     public plugin: unknown
   ) {}
+  /** How many times a setter asked Obsidian to re-check `disabled`. */
+  domStateRefreshes = 0;
   display(): void {
     // no-op in tests
+  }
+  refreshDomState(): void {
+    this.domStateRefreshes++;
   }
 }
 /** `isWin` is stated FALSE rather than left undefined: the vault-root
