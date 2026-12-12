@@ -13,7 +13,8 @@ import {
   PluginSettingTab,
   Setting,
   type SettingDefinitionItem,
-  WorkspaceLeaf
+  WorkspaceLeaf,
+  requireApiVersion
 } from "obsidian";
 import process from "node:process";
 import {
@@ -338,8 +339,13 @@ export class BetterGitSettingTab extends PluginSettingTab {
   async setControlValue(key: string, value: unknown): Promise<void> {
     if (!isSettingKey(key) || typeof value !== "boolean") return;
     await this.host.updateSettings({ [key]: value });
-    // Auto-pull's row is disabled while background fetch is off.
-    if (key === "backgroundFetch") this.refreshDomState();
+    // Auto-pull's row is disabled while background fetch is off. Only
+    // Obsidian 1.13+ calls this method, but refreshDomState() is 1.13 API
+    // and the manifest allows 1.12.7, so the directory's scanner requires
+    // the explicit version guard.
+    if (key === "backgroundFetch" && requireApiVersion("1.13.0")) {
+      this.refreshDomState();
+    }
   }
 
   /** Obsidian before 1.13 only; see the class comment. */

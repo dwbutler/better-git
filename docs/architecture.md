@@ -1463,7 +1463,11 @@ in `main.ts`). Obsidian 1.13 and later render it from
 `getSettingDefinitions()`, which also puts the three switches in
 Obsidian's settings search; its `getControlValue` / `setControlValue`
 read `settings` and write through `updateSettings()`, and auto-pull's row
-is disabled while background fetch is off. Older Obsidian versions (the
+is disabled while background fetch is off; changing background fetch
+re-checks that with `refreshDomState()`, behind
+`requireApiVersion("1.13.0")` because the method is 1.13 API and the
+directory's scanner rejects an unguarded use below the manifest's
+`minAppVersion`. Older Obsidian versions (the
 manifest allows 1.12.7) call `display()` instead, which draws the same
 rows imperatively.
 

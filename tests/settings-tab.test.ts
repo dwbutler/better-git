@@ -3,7 +3,8 @@
  * it defines, and the value hooks Obsidian calls to read and write them.
  * Every write must go through `updateSettings()`, which saves data.json.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { apiVersion } from "obsidian";
 import BetterGitPlugin, { BetterGitSettingTab } from "../src/main";
 import { DEFAULT_SETTINGS } from "../src/settings";
 
@@ -102,5 +103,19 @@ describe("settings tab value hooks", () => {
     expect(refreshes(tab)).toBe(0);
     await tab.setControlValue("backgroundFetch", false);
     expect(refreshes(tab)).toBe(1);
+  });
+
+  describe("below Obsidian 1.13", () => {
+    afterEach(() => {
+      apiVersion.current = "1.16.0";
+    });
+
+    it("never calls refreshDomState, which does not exist there, but still saves", async () => {
+      apiVersion.current = "1.12.7";
+      const { plugin, tab } = setup();
+      await tab.setControlValue("backgroundFetch", false);
+      expect(refreshes(tab)).toBe(0);
+      expect(plugin.settings.backgroundFetch).toBe(false);
+    });
   });
 });
